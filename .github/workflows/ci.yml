@@ -10,6 +10,10 @@ jobs:
   lint-and-test:
     runs-on: ubuntu-latest
     strategy:
+      # Report every interpreter rather than cancelling the matrix on the first
+      # failure — version-specific problems (a newer pycodestyle reading inside
+      # f-strings on 3.12, say) are invisible when the other jobs get cancelled.
+      fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12"]
 
@@ -31,8 +35,13 @@ jobs:
           find . -name "*.py" -not -path "./.git/*" -not -path "./__pycache__/*" -not -path "./recproof/*" | xargs -I{} python -m py_compile {}
 
       - name: Lint with flake8
-        run: |
-          flake8 *.py tests/ scripts/ proof/ --max-line-length=100 --max-complexity=15 --extend-ignore=E203,W503
+        # No flags here: settings live in .flake8 so CI and a local `flake8`
+        # check the same thing. Passing --max-line-length on the command line
+        # silently overrode the config file, which is how this drifted.
+        run: flake8
+
+      - name: Check formatting with black
+        run: black --check --line-length 100 .
 
       - name: Run unit tests (excluding slow integration tests)
         run: |

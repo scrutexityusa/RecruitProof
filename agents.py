@@ -684,7 +684,7 @@ def render_pipeline_result(result: PipelineResult, show_talking_points: bool = T
     for k, v in result.timing_ms.items():
         if k == "total_ms":
             continue
-        cells.append(f"{ui.c(k.replace('_ms','').upper(), ui._C.GRAY)} {v:>5.0f}ms")
+        cells.append(f"{ui.c(k.replace('_ms', '').upper(), ui._C.GRAY)} {v:>5.0f}ms")
     total_str = f"{result.timing_ms['total_ms']:.0f}ms"
     cells.append(f"{ui.c('TOTAL', ui._C.BOLD)} {ui.c(total_str, ui._C.BRIGHT_GREEN, ui._C.BOLD)}")
     out.append("  " + "  ".join(cells))
