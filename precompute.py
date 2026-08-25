@@ -33,7 +33,7 @@ import sys
 import time
 from typing import Iterator, List, Optional
 
-
+from candidate_store import build_offset_index
 from embedder import ResumeEmbedder, build_resume_text
 from faiss_index import FAISSIndex
 
@@ -190,9 +190,9 @@ def main():
     print(f"[precompute] building FAISS index ({args.index})...")
     t2 = time.time()
     if args.index == "flat":
-        index = FAISSIndex.build_flat(vectors, candidate_ids)
+        index = FAISSIndex.build_flat(vectors, candidate_ids, model_key=args.model)
     else:
-        index = FAISSIndex.build_ivf(vectors, candidate_ids)
+        index = FAISSIndex.build_ivf(vectors, candidate_ids, model_key=args.model)
     print(
         f"[precompute] index built in {time.time()-t2:.1f}s "
         f"({index.index_type}, nlist={index.nlist})"
@@ -212,6 +212,16 @@ def main():
     # ---- Persist
     print(f"[precompute] saving to {args.output}/")
     index.save(args.output)
+
+    # Byte-offset index for O(1) candidate lookup at query time. Without it the
+    # API streams the whole candidate file on every request looking for the ~100
+    # ids it needs.
+    t_off = time.time()
+    build_offset_index(args.candidates, args.output)
+    print(
+        f"[precompute] candidate offset index built in {time.time() - t_off:.1f}s",
+        file=sys.stderr,
+    )
     print(f"[precompute] DONE. Total time: {time.time()-t0:.1f}s")
     hybrid_hint = " --hybrid" if args.hybrid else ""
     print(

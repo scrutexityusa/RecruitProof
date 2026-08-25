@@ -20,8 +20,13 @@ import hashlib
 import json
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Dict, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from receipt_signing import sign_receipt  # noqa: E402
 
 
 def _sha256_file(path: Path) -> str:
@@ -99,7 +104,8 @@ def delete_files(files: List[Path], confirm: bool, audit_log: List[Dict]) -> Dic
 
 def write_receipt(summary: Dict, run_dir: Path, customer: str) -> Path:
     """Write a JSON + PDF deletion receipt."""
-    receipt_id = f"RCPT-{time.strftime('%Y%m%d', time.gmtime())}-{int(time.time()) % 1000:03d}"
+    # uuid4 rather than `int(time.time()) % 1000`, which collided every ~17 min
+    receipt_id = f"RCPT-{time.strftime('%Y%m%d', time.gmtime())}-{uuid.uuid4().hex[:12]}"
     receipt_data = {
         "receipt_id": receipt_id,
         "customer": customer,
@@ -110,7 +116,17 @@ def write_receipt(summary: Dict, run_dir: Path, customer: str) -> Path:
         "files": summary["files"],
         "verified_by": "Scrutexity DevOps",
         "verification_method": "SHA-256 hash chain (each file hashed before deletion)",
+        "deletion_method": "unlink",
+        "deletion_caveat": (
+            "Files were unlinked. On journaling filesystems and SSDs, unlinked "
+            "data may remain physically recoverable until those blocks are "
+            "reused. For an unrecoverable guarantee, run on an encrypted volume "
+            "and destroy the key."
+        ),
     }
+    # Sign it, so the customer can verify the receipt against our published
+    # public key instead of taking a hash manifest on trust.
+    receipt_data = sign_receipt(receipt_data)
     # JSON manifest
     json_path = run_dir / "deletion_receipt.json"
     with open(json_path, "w") as f:

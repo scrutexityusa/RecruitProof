@@ -6,7 +6,6 @@ Tests extraction of title, seniority, required vs. nice-to-have skills,
 min YoE, location, and remote/sponsorship flags from free-form JD text.
 """
 
-
 from jd_parser import parse_jd
 
 SAMPLE_JD = """Senior Backend Engineer, Payments

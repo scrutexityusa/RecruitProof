@@ -41,19 +41,53 @@ class FAISSIndex:
     index_type: str = "flat"  # "flat" | "ivf"
     nlist: int = 0  # only meaningful for IVF
     nprobe: int = 8  # only meaningful for IVF (search-time knob)
+    model_key: str = ""  # which embedding model produced these vectors
+    #: Lazily built {candidate_id: row}. `candidate_id in index.candidate_ids`
+    #: is an O(N) list scan; callers on the request path need O(1).
+    _row_by_id: Optional[dict] = None
+
+    def row_of(self, candidate_id: str) -> Optional[int]:
+        """Row index for a candidate id, or None if it isn't in the index."""
+        if self._row_by_id is None:
+            self._row_by_id = {cid: i for i, cid in enumerate(self.candidate_ids)}
+        return self._row_by_id.get(candidate_id)
+
+    def similarity_to(self, query_vec: np.ndarray, row: int) -> float:
+        """Inner product between a query vector and one stored vector.
+
+        Reconstructs the stored vector rather than searching, so recovering a
+        single candidate's score is O(dim) instead of O(N).
+        """
+        stored = self.index.reconstruct(int(row))
+        q = query_vec.reshape(-1).astype(np.float32)
+        return float(np.dot(q, stored))
 
     # ------------------------------------------------------------------ build
 
+    #: Rows added per `index.add` call. Keeps the peak copy bounded instead of
+    #: materializing a second full-size contiguous float32 array (~3GB at
+    #: 1M x 768) on top of the input.
+    ADD_CHUNK = 100_000
+
     @classmethod
-    def build_flat(cls, vectors: np.ndarray, candidate_ids: List[str]) -> "FAISSIndex":
+    def build_flat(
+        cls, vectors: np.ndarray, candidate_ids: List[str], model_key: str = ""
+    ) -> "FAISSIndex":
         """Build an exact IndexFlatIP from a (N, dim) float32 array."""
-        if vectors.dtype != np.float32:
-            vectors = vectors.astype(np.float32)
-        vectors = np.ascontiguousarray(vectors)
         dim = vectors.shape[1]
         index = faiss.IndexFlatIP(dim)
-        index.add(vectors)
-        return cls(index=index, candidate_ids=list(candidate_ids), dim=dim, index_type="flat")
+        for start in range(0, vectors.shape[0], cls.ADD_CHUNK):
+            chunk = vectors[start : start + cls.ADD_CHUNK]
+            if chunk.dtype != np.float32:
+                chunk = chunk.astype(np.float32)
+            index.add(np.ascontiguousarray(chunk))
+        return cls(
+            index=index,
+            candidate_ids=list(candidate_ids),
+            dim=dim,
+            index_type="flat",
+            model_key=model_key,
+        )
 
     @classmethod
     def build_ivf(
@@ -61,6 +95,7 @@ class FAISSIndex:
         vectors: np.ndarray,
         candidate_ids: List[str],
         nlist: Optional[int] = None,
+        model_key: str = "",
     ) -> "FAISSIndex":
         """Build an IVF index. Requires a training pass over `vectors`.
 
@@ -76,7 +111,8 @@ class FAISSIndex:
         quantizer = faiss.IndexFlatIP(dim)
         index = faiss.IndexIVFFlat(quantizer, dim, nlist, faiss.METRIC_INNER_PRODUCT)
         index.train(vectors)
-        index.add(vectors)
+        for start in range(0, N, cls.ADD_CHUNK):
+            index.add(np.ascontiguousarray(vectors[start : start + cls.ADD_CHUNK]))
         index.nprobe = 8
         return cls(
             index=index,
@@ -85,6 +121,7 @@ class FAISSIndex:
             index_type="ivf",
             nlist=nlist,
             nprobe=8,
+            model_key=model_key,
         )
 
     # ----------------------------------------------------------------- search
@@ -115,6 +152,9 @@ class FAISSIndex:
             "nlist": self.nlist,
             "nprobe": self.nprobe,
             "count": len(self.candidate_ids),
+            # Recorded so a mismatched embedding model is caught at load time
+            # rather than as an opaque assert deep inside FAISS.
+            "model_key": self.model_key,
         }
         with open(os.path.join(out_dir, "index_meta.json"), "w") as f:
             json.dump(meta, f, indent=2)
@@ -122,9 +162,17 @@ class FAISSIndex:
             json.dump(self.candidate_ids, f)
 
     @classmethod
-    def load(cls, out_dir: str) -> "FAISSIndex":
-        """Load a previously persisted index."""
-        index = faiss.read_index(os.path.join(out_dir, "candidates.faiss"))
+    def load(cls, out_dir: str, mmap: bool = False) -> "FAISSIndex":
+        """Load a previously persisted index.
+
+        `mmap=True` memory-maps the index instead of reading it into RAM, which
+        matters at 1M+ vectors where a flat index is several GB.
+        """
+        index_path = os.path.join(out_dir, "candidates.faiss")
+        if mmap:
+            index = faiss.read_index(index_path, faiss.IO_FLAG_MMAP)
+        else:
+            index = faiss.read_index(index_path)
         with open(os.path.join(out_dir, "index_meta.json")) as f:
             meta = json.load(f)
         with open(os.path.join(out_dir, "candidate_ids.json")) as f:
@@ -136,6 +184,7 @@ class FAISSIndex:
             index_type=meta["index_type"],
             nlist=meta.get("nlist", 0),
             nprobe=meta.get("nprobe", 8),
+            model_key=meta.get("model_key", ""),
         )
         # restore nprobe for IVF
         if obj.index_type == "ivf":
