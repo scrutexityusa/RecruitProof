@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -198,6 +199,118 @@ def dedup_key(meta: Dict) -> str:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Archive safety limits
+# ---------------------------------------------------------------------------
+# The product's entire pitch is "hand me one zipped folder", so the archive is
+# untrusted input from a third party. Reading members with no size ceiling
+# means a few-hundred-KB zip can expand to tens of gigabytes and take the
+# process out.
+#
+# (This code is not vulnerable to zip-slip: members are read through
+# zf.open() and written to tempfile.mkstemp(), so an attacker-controlled path
+# is never joined onto a directory.)
+
+#: Largest single decompressed member we will read. A CV is a few hundred KB.
+MAX_MEMBER_BYTES = 50 * 1024 * 1024
+#: Largest total decompressed payload across the whole archive.
+MAX_TOTAL_BYTES = 20 * 1024 * 1024 * 1024
+#: Largest compression ratio for one member before we call it a bomb.
+MAX_COMPRESSION_RATIO = 200
+#: Largest number of members we will even enumerate.
+MAX_MEMBERS = 2_000_000
+
+
+def _archive_guard(info: zipfile.ZipInfo, extracted_so_far: int) -> Optional[str]:
+    """Return a rejection reason for a zip member, or None if it's safe."""
+    if info.file_size > MAX_MEMBER_BYTES:
+        return (
+            f"member exceeds {MAX_MEMBER_BYTES // (1024 * 1024)}MB limit "
+            f"({info.file_size / (1024 * 1024):.1f}MB decompressed)"
+        )
+    if extracted_so_far + info.file_size > MAX_TOTAL_BYTES:
+        return f"archive exceeds {MAX_TOTAL_BYTES // (1024**3)}GB total " f"decompressed limit"
+    if info.compress_size > 0:
+        ratio = info.file_size / info.compress_size
+        if ratio > MAX_COMPRESSION_RATIO:
+            return f"compression ratio {ratio:.0f}:1 exceeds {MAX_COMPRESSION_RATIO}:1 limit"
+    return None
+
+
+def _enrich(text: str, member: str) -> Dict:
+    """Extract structured fields from resume text, degrading loudly on failure."""
+    try:
+        from resume_enricher import enrich_candidate
+
+        return enrich_candidate(text)
+    except Exception as enrich_err:
+        # Fall back to empty fields rather than killing the ingest — but say so,
+        # instead of silently degrading every candidate's structured fields with
+        # no trace in the logs.
+        print(
+            f"[ingest] WARN: enrichment failed for {member}: {enrich_err}",
+            file=sys.stderr,
+        )
+        return {
+            "current_title": "",
+            "current_company": "",
+            "years_experience": None,
+            "location": "",
+            "current_tenure_years": None,
+            "title_progressed": False,
+            "previous_companies": [],
+            "extraction_confidence": 0.0,
+        }
+
+
+def _read_and_extract(zf, member: str, ext: str):
+    """Read one archive member and extract its text.
+
+    Returns (text, confidence, error_reason, error_category, bytes_read).
+    `error_reason` is None on success.
+
+    The member is written to a temp file because the extractors take a path.
+    tempfile plus try/finally guarantees cleanup on every path.
+    """
+    tmp_path = None
+    nbytes = 0
+    try:
+        with zf.open(member) as f:
+            content = f.read(MAX_MEMBER_BYTES + 1)
+        if len(content) > MAX_MEMBER_BYTES:
+            # The header lied about file_size; refuse rather than buffer more.
+            return None, 0.0, "member larger than its declared size", "rejected_unsafe", 0
+        nbytes = len(content)
+        tmp_fd, tmp_path = tempfile.mkstemp(suffix=ext, prefix="rp_ingest_")
+        with os.fdopen(tmp_fd, "wb") as tf:
+            tf.write(content)
+    except Exception as e:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        return None, 0.0, f"read failed: {e}", "read_failed", nbytes
+
+    try:
+        text, confidence = EXTRACTORS[ext](tmp_path)
+        if not text or len(text) < 50:
+            raise RuntimeError("empty or too-short text")
+        return text, confidence, None, "", nbytes
+    except Exception as e:
+        reason = str(e)
+        if "image-only" in reason.lower() or "empty" in reason.lower():
+            cat = "image_only_pdf" if ext == ".pdf" else "empty_text"
+        else:
+            cat = "extraction_error"
+        return None, 0.0, reason, cat, nbytes
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+
+
 def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
     """Run the full ingestion pipeline. Returns a stats dict."""
     output = Path(output_dir)
@@ -227,8 +340,16 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
     seen_content_hashes: Dict[str, str] = {}  # hash → first-seen candidate_id
     seen_dedup_keys: Dict[str, str] = {}  # key → first-seen candidate_id
 
+    extracted_bytes = 0
+
     with zipfile.ZipFile(zip_path, "r") as zf:
-        member_paths = [m for m in zf.namelist() if not m.endswith("/")]
+        infos = [i for i in zf.infolist() if not i.filename.endswith("/")]
+        if len(infos) > MAX_MEMBERS:
+            raise ValueError(
+                f"archive contains {len(infos):,} members, over the " f"{MAX_MEMBERS:,} limit"
+            )
+        info_by_name = {i.filename: i for i in infos}
+        member_paths = [i.filename for i in infos]
         stats["files_received"] = len(member_paths)
         print(f"[ingest] {len(member_paths)} files in archive", file=sys.stderr)
 
@@ -244,46 +365,25 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
                 )
                 continue
 
-            # Read the file content from the zip
-            try:
-                with zf.open(member) as f:
-                    content = f.read()
-                # Write to a temp file so the extractor can open it by path.
-                # Use tempfile for safe cleanup on exception (fixes disk leak bug).
-                import tempfile
-
-                tmp_fd, tmp_path = tempfile.mkstemp(suffix=ext, prefix="rp_ingest_")
-                with os.fdopen(tmp_fd, "wb") as tf:
-                    tf.write(content)
-            except Exception as e:
-                failed.append({"file": member, "reason": f"read failed: {e}"})
-                stats["files_failed"] += 1
-                stats["failed_breakdown"]["read_failed"] = (
-                    stats["failed_breakdown"].get("read_failed", 0) + 1
-                )
-                continue
-
-            # Extract text — always clean up the temp file (try/finally fixes disk leak)
-            try:
-                text, confidence = EXTRACTORS[ext](tmp_path)
-                if not text or len(text) < 50:
-                    raise RuntimeError("empty or too-short text")
-            except Exception as e:
-                reason = str(e)
-                if "image-only" in reason.lower() or "empty" in reason.lower():
-                    cat = "image_only_pdf" if ext == ".pdf" else "empty_text"
-                else:
-                    cat = "extraction_error"
+            # Reject oversized or bomb-like members before decompressing them.
+            reason = _archive_guard(info_by_name[member], extracted_bytes)
+            if reason is not None:
                 failed.append({"file": member, "reason": reason})
                 stats["files_failed"] += 1
-                stats["failed_breakdown"][cat] = stats["failed_breakdown"].get(cat, 0) + 1
+                stats["failed_breakdown"]["rejected_unsafe"] = (
+                    stats["failed_breakdown"].get("rejected_unsafe", 0) + 1
+                )
+                print(f"[ingest] rejected {member}: {reason}", file=sys.stderr)
                 continue
-            finally:
-                # Always clean up the temp file, even on success or exception
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+
+            # Read + extract text (see _read_and_extract for the temp-file dance)
+            text, confidence, err_reason, err_cat, nbytes = _read_and_extract(zf, member, ext)
+            extracted_bytes += nbytes
+            if err_reason is not None:
+                failed.append({"file": member, "reason": err_reason})
+                stats["files_failed"] += 1
+                stats["failed_breakdown"][err_cat] = stats["failed_breakdown"].get(err_cat, 0) + 1
+                continue
 
             # Dedup: content hash first (catches re-uploads of same file)
             chash = content_hash(text)
@@ -302,33 +402,7 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
             meta = extract_metadata(text, member)
             meta["extraction_confidence"] = round(confidence, 2)
 
-            # Enrich: extract structured fields (title, company, YoE, location, etc.)
-            # from the raw resume text. This closes the gap between raw text
-            # extraction and the structured fields the ranker needs.
-            try:
-                from resume_enricher import enrich_candidate
-
-                enriched = enrich_candidate(text)
-            except Exception as enrich_err:
-                # If enrichment fails, fall back to empty fields (don't kill the
-                # ingest) — but say so, rather than silently degrading every
-                # candidate's structured fields with no trace in the logs.
-                print(
-                    f"[ingest] WARN: enrichment failed for {member}: {enrich_err}",
-                    file=sys.stderr,
-                )
-                enriched = {
-                    "current_title": "",
-                    "current_company": "",
-                    "years_experience": None,
-                    "location": "",
-                    "current_tenure_years": None,
-                    "title_progressed": False,
-                    "previous_companies": [],
-                    "extraction_confidence": 0.0,
-                }
-                # Log but continue
-                pass
+            enriched = _enrich(text, member)
 
             # Dedup: email + name + phone
             dkey = dedup_key(meta)

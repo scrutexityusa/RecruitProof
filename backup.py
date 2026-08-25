@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -58,22 +59,54 @@ def _get_fernet():
         return None
 
 
+#: Plaintext bytes per encrypted frame. Fernet has no streaming API, so a
+#: whole-file encrypt held the tarball, its ciphertext, and Fernet's ~33%
+#: base64 expansion in memory at once — roughly 3x the backup size. At the
+#: 60GB the compose file provisions for, a backup could not be taken on the
+#: machine that produced it.
+_FRAME_BYTES = 8 * 1024 * 1024
+#: Frame length prefix, big-endian.
+_LEN = 4
+
+
 def _encrypt_file(in_path: str, out_path: str, fernet) -> None:
-    """Encrypt a file with Fernet (AES-128-CBC + HMAC-SHA256)."""
-    with open(in_path, "rb") as f:
-        data = f.read()
-    token = fernet.encrypt(data)
-    with open(out_path, "wb") as f:
-        f.write(token)
+    """Encrypt a file with Fernet (AES-128-CBC + HMAC-SHA256), streaming.
+
+    Written as length-prefixed frames so decryption can stream too. Each frame
+    is independently authenticated by Fernet.
+    """
+    with open(in_path, "rb") as fin, open(out_path, "wb") as fout:
+        fout.write(b"RPENC001")  # format marker, so we can evolve this later
+        while True:
+            chunk = fin.read(_FRAME_BYTES)
+            if not chunk:
+                break
+            token = fernet.encrypt(chunk)
+            fout.write(len(token).to_bytes(_LEN, "big"))
+            fout.write(token)
 
 
 def _decrypt_file(in_path: str, out_path: str, fernet) -> None:
-    """Decrypt a file. Raises if the key is wrong."""
-    with open(in_path, "rb") as f:
-        token = f.read()
-    data = fernet.decrypt(token)
-    with open(out_path, "wb") as f:
-        f.write(data)
+    """Decrypt a file. Raises if the key is wrong or a frame was tampered with."""
+    with open(in_path, "rb") as fin:
+        marker = fin.read(8)
+        if marker != b"RPENC001":
+            # Pre-streaming backup: a single Fernet token covering the file.
+            fin.seek(0)
+            data = fernet.decrypt(fin.read())
+            with open(out_path, "wb") as fout:
+                fout.write(data)
+            return
+        with open(out_path, "wb") as fout:
+            while True:
+                header = fin.read(_LEN)
+                if not header:
+                    break
+                length = int.from_bytes(header, "big")
+                token = fin.read(length)
+                if len(token) != length:
+                    raise ValueError("truncated encrypted backup")
+                fout.write(fernet.decrypt(token))
 
 
 # ---------------------------------------------------------------------------
@@ -124,11 +157,19 @@ def create_backup(
     if encrypt:
         fernet = _get_fernet()
         if fernet is None:
+            # Previously this warned and wrote a plaintext tarball of the whole
+            # candidate corpus, exiting 0. In a cron job nobody reads the
+            # warning, and the operator believes backups are encrypted because
+            # they passed the flag.
+            tarball_path.unlink(missing_ok=True)
             print(
-                "[backup] WARN: --encrypt requested but BACKUP_ENCRYPTION_KEY not set. "
-                "Saving unencrypted backup.",
+                "[backup] ERROR: --encrypt was requested but BACKUP_ENCRYPTION_KEY "
+                "is not set (or is invalid). Refusing to write an unencrypted "
+                "backup of candidate data. Set the key, or pass --no-encrypt to "
+                "explicitly accept a plaintext backup.",
                 file=sys.stderr,
             )
+            sys.exit(4)
         else:
             print(f"[backup] encrypting → {encrypted_path}", file=sys.stderr)
             _encrypt_file(str(tarball_path), str(encrypted_path), fernet)
@@ -208,19 +249,48 @@ def restore_backup(backup_path: str, data_dir: str, output_dir: Optional[str] = 
         tarball_to_extract = tmp_decrypted
 
     # Move existing data dir aside (if any)
+    backup_of_existing = None
     if data_path.exists():
         backup_of_existing = data_path.with_name(f"{data_path.name}.pre_restore_{int(time.time())}")
         print(f"[backup] moving existing {data_dir} aside → {backup_of_existing}", file=sys.stderr)
         data_path.rename(backup_of_existing)
 
-    # Extract
+    # Extract. `--no-same-owner` and `-C` keep extraction inside the target;
+    # GNU tar already refuses absolute paths and `..` members, and this makes
+    # that explicit for a tarball we did not necessarily produce.
     print(f"[backup] extracting {tarball_to_extract} → {data_path.parent}/", file=sys.stderr)
-    cmd = ["tar", "-xzf", str(tarball_to_extract), "-C", str(data_path.parent)]
+    cmd = [
+        "tar",
+        "-xzf",
+        str(tarball_to_extract),
+        "--no-same-owner",
+        "-C",
+        str(data_path.parent),
+    ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         print(f"[backup] extraction failed: {result.stderr}", file=sys.stderr)
+        # Roll back. Without this, a failed restore left the system with no
+        # data directory at all: the original was already renamed aside and
+        # nothing was at the expected path.
+        if backup_of_existing is not None and backup_of_existing.exists():
+            if data_path.exists():
+                shutil.rmtree(data_path, ignore_errors=True)
+            backup_of_existing.rename(data_path)
+            print(
+                f"[backup] rolled back — {data_dir} restored to its previous state",
+                file=sys.stderr,
+            )
+        if tmp_decrypted and tmp_decrypted.exists():
+            tmp_decrypted.unlink()
         sys.exit(3)
     print(f"[backup] restored to {data_dir}", file=sys.stderr)
+    if backup_of_existing is not None:
+        print(
+            f"[backup] previous data kept at {backup_of_existing} — remove it "
+            f"once you have verified the restore",
+            file=sys.stderr,
+        )
 
     # Clean up tmp decrypted file
     if tmp_decrypted and tmp_decrypted.exists():

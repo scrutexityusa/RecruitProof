@@ -15,8 +15,13 @@ Why hybrid?
   - RRF merges both rankings robustly — no weight tuning required, just one
     parameter `k` (default 60) that controls how sharply top ranks dominate.
 
-This module also persists a tokenized corpus + BM25 index alongside the FAISS
-index, so subsequent searches are pure-math (sub-millisecond on 1M docs).
+This module persists a tokenized corpus + BM25 index alongside the FAISS index
+so the corpus is tokenized once rather than per query.
+
+Scale note: rank_bm25 is pure Python and `get_scores` touches every document on
+every query, so sparse retrieval is the dominant cost well before 1M documents.
+Past roughly 200K docs, move to a native index (bm25s, Tantivy, Lucene) — the
+persisted token corpus here is the input either way.
 
 Pipeline:
     1. Tokenize each candidate resume once → store tokens
@@ -27,9 +32,10 @@ Pipeline:
        c. Fuse:   RRF(dense_rank, sparse_rank, k=60)    → fused_rank
        d. Re-rank fused top-K with MultiSignalRanker    → final
 
-Sources stolen:
+References:
   - ankman007/job-prep-ai — hybrid retrieval pattern + RRF fusion
-  - Beir / RRF literature  — the canonical fusion formula
+  - Cormack et al., "Reciprocal Rank Fusion outperforms Condorcet and
+    individual Rank Learning Methods" (SIGIR 2009) — the fusion formula
 """
 
 from __future__ import annotations
@@ -126,7 +132,9 @@ _STOPWORDS = {
 }
 
 # Skill tokens must never be filtered even if they look like stopwords.
-_PROTECTED_TOKENS = {"go", "r", "c", "c++", "c#", "f#", "sql", "no", "do"}
+# "no" and "do" were listed here as protected, which meant the stopword filter
+# skipped them and they entered the BM25 corpus as ordinary terms.
+_PROTECTED_TOKENS = {"go", "r", "c", "c++", "c#", "f#", "sql"}
 
 
 def tokenize(text: str) -> List[str]:
@@ -195,8 +203,14 @@ class BM25Index:
         if not q_tokens:
             return []
         scores = self._bm25.get_scores(q_tokens)
-        # Get top_k indices by score
-        top_idx = np.argsort(scores)[::-1][:top_k]
+        # Partial selection: we only need the top_k, so an O(N) partition beats
+        # a full O(N log N) sort of every document's score. At 1M docs that is
+        # the difference between sorting a million floats per query and not.
+        if top_k < len(scores):
+            candidate_idx = np.argpartition(scores, -top_k)[-top_k:]
+            top_idx = candidate_idx[np.argsort(scores[candidate_idx])[::-1]]
+        else:
+            top_idx = np.argsort(scores)[::-1]
         out = []
         for rank, idx in enumerate(top_idx, start=1):
             if scores[idx] <= 0:
@@ -243,6 +257,8 @@ def reciprocal_rank_fusion(
     sparse_ranked: List[Tuple[str, float, int]],
     k: int = 60,
     top_k: Optional[int] = None,
+    dense_weight: float = 1.0,
+    sparse_weight: float = 1.0,
 ) -> List[Tuple[str, float, int]]:
     """Fuse dense + sparse rankings via Reciprocal Rank Fusion.
 
@@ -261,9 +277,9 @@ def reciprocal_rank_fusion(
     """
     rrf: Dict[str, float] = defaultdict(float)
     for cid, _score, rank in dense_ranked:
-        rrf[cid] += 1.0 / (k + rank)
+        rrf[cid] += dense_weight * (1.0 / (k + rank))
     for cid, _score, rank in sparse_ranked:
-        rrf[cid] += 1.0 / (k + rank)
+        rrf[cid] += sparse_weight * (1.0 / (k + rank))
     # Sort by fused score desc
     sorted_items = sorted(rrf.items(), key=lambda x: -x[1])
     if top_k is not None:
@@ -338,13 +354,14 @@ class HybridRetriever:
         # 3) Weight + fuse via RRF. We implement weights by scaling the
         # RRF contribution: dense_weight applies to dense contribution, etc.
         t_fuse = _time.time()
-        rrf: Dict[str, float] = defaultdict(float)
-        for cid, _score, rank in dense_ranked:
-            rrf[cid] += dense_weight * (1.0 / (rrf_k + rank))
-        for cid, _score, rank in sparse_ranked:
-            rrf[cid] += sparse_weight * (1.0 / (rrf_k + rank))
-        sorted_items = sorted(rrf.items(), key=lambda x: -x[1])[:top_k]
-        fused = [(cid, score, rank) for rank, (cid, score) in enumerate(sorted_items, start=1)]
+        fused = reciprocal_rank_fusion(
+            dense_ranked,
+            sparse_ranked,
+            k=rrf_k,
+            top_k=top_k,
+            dense_weight=dense_weight,
+            sparse_weight=sparse_weight,
+        )
         t_fuse = (_time.time() - t_fuse) * 1000
 
         debug = {

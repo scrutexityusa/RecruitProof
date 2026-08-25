@@ -60,6 +60,15 @@ a bias audit under NYC Local Law 144 or the EU AI Act's high-risk provisions
 looks for directly. Signals without data are now *dropped* and their weight is
 redistributed across the signals that do have data, rather than scored at a
 constant. `signal_coverage` reports what happened so it can be surfaced.
+
+The trade-off this introduces, stated plainly: a candidate with no career data
+is scored purely on what is known, so if their other signals are strong they
+can outscore a candidate whose known career signal is merely average. That is
+the correct posture for a hiring tool — absence of evidence is not evidence of
+absence, and the alternative is the original bug — but it does mean scores are
+only strictly comparable between candidates with the same coverage. Always show
+`signals_scored` alongside the score; the API returns both, and the template
+reasoning appends "Scored on N of 5 signals" whenever the rubric was partial.
 """
 
 from __future__ import annotations
