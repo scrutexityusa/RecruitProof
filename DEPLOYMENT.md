@@ -68,11 +68,15 @@ version: "3.9"
 services:
   recruitproof:
     image: scrutexity/recruitproof:0.3.0
+    build: .
     ports:
       - "8000:8000"
     volumes:
       - ./data:/data
-      - ./.env:/app/.env:ro
+    # env_file injects these into the process. A bind mount of .env only puts
+    # the file in the container, where nothing reads it.
+    env_file:
+      - .env
     restart: unless-stopped
     deploy:
       resources:

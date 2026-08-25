@@ -17,7 +17,7 @@ Your data is locked in vendor prisons. Your AI tools don't explain themselves.
 
 RecruitProof gives you:
 
-- **Sub-5ms search** across 1M+ profiles
+- **Tens-of-milliseconds search** — 21 ms p50 measured over 100K profiles; see [PERFORMANCE.md](PERFORMANCE.md)
 - **Explainable scores** for every candidate
 - **Local-first deployment** — your data never leaves your network
 - **Ingest-only by design** — RecruitProof reads exported files; no write path into your ATS exists in the codebase
@@ -33,7 +33,7 @@ RecruitProof gives you:
 | Cloud-only | Local-first |
 | Black-box AI | Explainable scores |
 | Vendor lock-in | Open-source core |
-| 5-second searches | 5-millisecond searches |
+| 5-second searches | 21 ms measured (100K profiles) |
 | Manual migration risk | 6-phase zero-risk migration |
 
 ---
@@ -80,6 +80,9 @@ See [PILOT.md](PILOT.md).
 ```bash
 git clone https://github.com/Scrutexity/RecruitProof
 cd RecruitProof
+cp .env.example .env
+# Edit .env — RECRUITPROOF_API_KEY must be set to a real secret; the server
+# refuses to start on the placeholder value.
 docker-compose up -d
 # Open http://localhost:8000
 ```
@@ -109,7 +112,7 @@ That's it. In ~3 minutes you'll have:
 ```bash
 make search          # run a sample search against the index
 make benchmark       # 20-iteration p50/p95 latency benchmark
-make test            # run the 32-test unit suite
+make test            # run the unit suite (117 tests)
 make demo-pdfs       # regenerate the 3 sample PDFs in demo/
 make docker-run      # run via docker-compose (production-style)
 ```

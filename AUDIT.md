@@ -1,5 +1,18 @@
 # RecruitProof — Honest Code Audit
 
+> **Status note (2026-08-25).** This document is the original "does it run"
+> audit: it verified that every module executes. A second review then asked a
+> different question — whether what they produce is *correct* — and found 23
+> issues, most of them in code this document lists as working. All 23 have been
+> fixed; see the commits on `claude/repo-audit-upgrades-4igcsj`.
+>
+> Two entries below are now known to have recorded bugs as successes:
+> `jd_parser.py` "visa_required=True" and "remote_ok=True" were both produced by
+> negation-blind matching, and the `ats_connectors.py` entry describes a module
+> that has since been removed. Read this document as a record of what ran, not
+> of what was right.
+
+
 **Auditor:** GLM-5.2 (maximum reasoning mode)
 **Date:** 2026-06-30
 **Method:** Read every Python module + ran real end-to-end tests on 1,000 synthetic resumes + real DOCX/TXT ingestion

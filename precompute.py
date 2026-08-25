@@ -4,7 +4,7 @@ precompute.py — Pre-computation Pipeline
 
 Reads a JSONL (or CSV) file of candidates, generates embeddings in batches,
 and builds a FAISS index. This is the one-time cost — after this runs, every
-search.py invocation is sub-5ms.
+search.py invocation does no embedding work for the corpus.
 
 Usage:
     python precompute.py \\

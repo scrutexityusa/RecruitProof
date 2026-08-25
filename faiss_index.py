@@ -2,11 +2,14 @@
 faiss_index.py — Indexing Layer
 ==============================
 
-Wraps FAISS to provide a 1M-vector index with sub-5ms search on CPU.
+Wraps FAISS to provide a 1M-vector index with tens-of-milliseconds search
+on CPU. See PERFORMANCE.md for measured figures.
 
 Two index types are supported (user picks at precompute time):
-  * IndexFlatIP        — exact brute-force inner product. ~5ms for 1M×768 on
-                         a modern CPU. Zero tuning. Use for ≤2M vectors.
+  * IndexFlatIP        — exact brute-force inner product. Reads every vector
+                         per query, so latency scales linearly with N:
+                         ~11ms at 100K×384 on a 2-core runner. Zero tuning.
+                         Practical to ~1M vectors; past that use IVF.
   * IndexIVFFlat       — approximate but ~10× faster at 10M+ scale. Requires
                          `nlist` (clusters) training. Set `nprobe` at search
                          to trade recall for speed.

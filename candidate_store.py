@@ -11,7 +11,7 @@ The API's `_candidate_lookup` streamed the entire candidate file from disk on
 every request, scanning line by line for the ~100 ids it needed and breaking
 early only if it happened to find them all. At 1M candidates that is an 800MB+
 scan on the hot path of every single search, with no cache between calls — on
-a system whose headline claim is sub-25ms search.
+a system whose whole value proposition is fast search.
 
 An offset index is a `{candidate_id: byte_offset}` map written alongside the
 FAISS index. Looking up a candidate becomes a `seek()` plus one line read.

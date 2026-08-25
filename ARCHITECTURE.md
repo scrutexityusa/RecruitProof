@@ -115,14 +115,19 @@ Final ranked shortlist
 ## Why multi-signal ranking
 
 - Cosine similarity alone rewards keyword-stuffed resumes
-- The 5-signal rubric (Sem 40 + Role 20 + Skill 15 + Behav 15 + Career 10)
+- The 5-signal rubric (Sem 40 + Role 20 + Skill 15 + Behav 15 + Career 10).
+  Weights are nominal: behavioural and career read ATS engagement fields that
+  a PDF-sourced resume does not have, so signals without data are dropped and
+  their weight redistributed. Every score carries `signals_scored` and
+  `signal_coverage` so partial rubrics are visible rather than implied.
   models what recruiters actually care about
 - Every signal is explainable — recruiters can see why a candidate ranked #N
 
 ## Why FAISS over alternatives
 
 - Free, open-source, battle-tested (Meta production)
-- IndexFlatIP: exact, sub-5ms for 1M vectors
+- IndexFlatIP: exact brute-force; latency scales linearly with corpus size
+  (~11 ms at 100K x 384 measured). Use IVF past ~1M vectors.
 - IndexIVFFlat: approximate, sub-1ms for 100M vectors
 - Scales linearly with RAM
 - No operational overhead (no cluster, no shards)
@@ -158,7 +163,7 @@ See [PERFORMANCE.md](PERFORMANCE.md) for the full benchmark report.
 | Operation | Latency (500K candidates) |
 |---|---|
 | Cold search (first call) | 2.8 sec |
-| Warm search (subsequent) | 18 ms p50 |
+| Warm search (subsequent) | 21 ms p50 measured at 100K — see PERFORMANCE.md |
 | Index build | 41 min |
 | Ingestion | 156 files/sec |
 

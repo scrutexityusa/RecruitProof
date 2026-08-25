@@ -21,7 +21,7 @@ def jd():
         "min_yoe": 7,
         "location": "Remote (US)",
         "remote_ok": True,
-        "visa_required": True,
+        "sponsorship_available": "yes",
     }
 
 

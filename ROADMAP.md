@@ -4,7 +4,7 @@
 
 - ✅ FAISS IndexFlatIP + IndexIVFFlat
 - ✅ BM25 sparse retrieval + RRF hybrid fusion
-- ✅ 5-signal MultiSignalRanker (Sem 40 + Role 20 + Skill 15 + Behav 15 + Career 10)
+- ✅ 5-signal MultiSignalRanker (Sem 40 + Role 20 + Skill 15 + Behav 15 + Career 10; weights are nominal and renormalize over the signals a candidate has data for)
 - ✅ 4-agent screening pipeline (Sourcing → Screen → DeepEval → Explain)
 - ✅ Competitive intelligence + pricing calculator
 - ✅ PDF/DOCX ingestion pipeline

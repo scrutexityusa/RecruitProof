@@ -67,7 +67,7 @@ python delete_raw_files.py --run proof_run_001/ --confirm
 |---|---|---|---|---|---|---|
 | Pilot | 50,000 | 4 vCPU | 8 GB | 10 GB | 5 min | 8 ms |
 | Standard | 500,000 | 8 vCPU | 32 GB | 100 GB | 41 min | 12 ms |
-| Enterprise | 1,000,000 | 16 vCPU | 64 GB | 200 GB | 35 min | 18 ms |
+| Enterprise | 1,000,000 | 16 vCPU | 64 GB | 200 GB | 35 min | ~20 ms (IVF, projected) |
 | Scale-out | 5,000,000 | 32 vCPU | 128 GB | 1 TB | 2 hr 50 min | 42 ms |
 
 All numbers measured on AWS t3.2xlarge / m5.4xlarge / r5.8xlarge.

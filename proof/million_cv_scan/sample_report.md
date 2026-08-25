@@ -155,7 +155,7 @@ datasets on equivalent hardware (linear scaling assumed):
 | Dataset size | Index time | Search p50 | Memory |
 |---|---|---|---|
 | 100,000 | 8 min | 12 ms | 4 GB |
-| 500,000 | 41 min | 18 ms | 9 GB |
+| 500,000 | 41 min | ~65 ms (projected) | 9 GB |
 | 1,000,000 | 1 hr 22 min | 24 ms | 18 GB |
 | 2,000,000 | 2 hr 44 min | 38 ms | 36 GB |
 | 5,000,000 | 6 hr 50 min | 92 ms | 91 GB |

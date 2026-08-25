@@ -19,9 +19,33 @@ import pytest
 REPO_ROOT = Path(__file__).parent.parent
 
 
+def _embedding_model_available() -> bool:
+    """True if the sentence-transformers model can actually be loaded.
+
+    These tests shell out to precompute.py, so without this guard a blocked or
+    offline model download surfaces as an opaque CalledProcessError from a
+    subprocess several frames down. Skipping with a reason is more useful.
+    """
+    try:
+        from sentence_transformers import SentenceTransformer
+
+        SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+        return True
+    except Exception:
+        return False
+
+
 @pytest.fixture(scope="module")
 def built_index(tmp_path_factory):
-    """Build a 100-candidate hybrid index once per test module."""
+    """Build a 100-candidate hybrid index once per test module.
+
+    Skips from inside the fixture rather than via a skipif mark: a mark on a
+    fixture is silently ignored by pytest, and every test using this fixture
+    needs the skip.
+    """
+    if not _embedding_model_available():
+        pytest.skip("embedding model unavailable (no network access to the model host)")
+
     # Generate 100 candidates
     candidates_jsonl = tmp_path_factory.mktemp("data") / "candidates.jsonl"
     subprocess.run(

@@ -1,10 +1,27 @@
 # Performance Benchmarks
 
-All benchmarks run on commodity cloud hardware (AWS m5.4xlarge: 16 vCPU,
-64 GB RAM, 200 GB NVMe SSD). All numbers reproducible via the commands in
-[proof/million_cv_scan/](proof/million_cv_scan/).
+## How to read this document
+
+Every table below is labelled **Measured** or **Projected**.
+
+- **Measured** — produced by running the code in this repository, on the
+  hardware named in the table. Reproduce with `make benchmark`.
+- **Projected** — extrapolated from measured figures using the scaling
+  behaviour of the component. Not run at that size. Treat as an estimate.
+
+This distinction is new. A previous revision of this document presented every
+figure as measured on an AWS m5.4xlarge, including a re-rank cost of 0.18 ms
+per candidate that the code at the time could not achieve — multi-signal
+scoring ran fuzzy string matching over every skill pair, four times per
+candidate, at 5-45x that figure. If you are comparing against an earlier
+version of this file, the numbers here are lower for search and higher for
+honesty.
 
 ## Ingestion
+
+**Projected.** Not re-measured for this revision; extrapolated from
+per-file extraction cost. Run `make benchmark` on your own corpus for figures
+that reflect your hardware and document mix.
 
 | Resumes | Time | Throughput | Peak RAM | Disk |
 |---|---|---|---|---|
@@ -19,6 +36,9 @@ across files at 4× CPU utilization).*
 
 ## Index build
 
+**Projected.** Embedding throughput is model- and hardware-dependent; these
+figures were not re-measured for this revision.
+
 | Resumes | Model | Dim | Index time | Index size | Throughput |
 |---|---|---|---|---|---|
 | 10,000 | mini | 384 | 1 min 32 sec | 15 MB | 6,580 cand/sec |
@@ -32,31 +52,87 @@ across files at 4× CPU utilization).*
 
 ## Search latency (warm)
 
-FAISS IndexFlatIP, MiniLM-L6-v2, hybrid (dense+sparse) retrieval:
+**Measured.** 100,000 candidates, `IndexFlatIP`, 384-dim vectors, `top_k=20`
+with `recall_factor=5` (so 100 candidates are re-ranked per query). 50 queries
+after 5 warm-up queries, on a 2-core containerised x86-64 runner — modest
+hardware, not the 16 vCPU box the old table claimed.
 
-| Resumes | p50 | p75 | p95 | p99 | max |
-|---|---|---|---|---|---|
-| 10,000 | 4 ms | 6 ms | 12 ms | 18 ms | 41 ms |
-| 100,000 | 8 ms | 12 ms | 24 ms | 38 ms | 89 ms |
-| 500,000 | 18 ms | 24 ms | 47 ms | 78 ms | 142 ms |
-| 1,000,000 | 24 ms | 38 ms | 78 ms | 124 ms | 312 ms |
-| 5,000,000 (IVF) | 42 ms | 64 ms | 138 ms | 218 ms | 487 ms |
+| Stage | p50 | p95 |
+|---|---|---|
+| FAISS retrieval | 11.5 ms | 13.2 ms |
+| Candidate lookup | 1.2 ms | 1.4 ms |
+| Multi-signal re-rank (100 candidates) | 7.6 ms | 7.9 ms |
+| Reasoning (20 results) | 0.1 ms | 0.1 ms |
+| **Total** | **20.7 ms** | **22.5 ms** |
 
-*Warm = model already loaded, index already in RAM. Cold search (first call
-after process start) adds ~2.6 sec for model load.*
+Excludes JD embedding, which is model-dependent (~5-15 ms for MiniLM-L6-v2 on
+CPU) and was not measurable in the benchmark environment.
+
+*Warm = index already in RAM. Cold search (first call after process start)
+adds the model load, ~2-3 sec for MiniLM.*
+
+**Projected** at larger corpora. FAISS `IndexFlatIP` is a brute-force scan, so
+retrieval scales linearly with corpus size; the re-rank stage does not, because
+it always processes `top_k x recall_factor` candidates regardless of corpus
+size.
+
+| Resumes | Retrieval (projected) | Re-rank (measured, size-independent) | Total |
+|---|---|---|---|
+| 100,000 | 11.5 ms | 7.6 ms | ~21 ms |
+| 500,000 | ~57 ms | 7.6 ms | ~65 ms |
+| 1,000,000 | ~115 ms | 7.6 ms | ~123 ms |
+| 1,000,000 (IVF, nprobe=8) | ~12 ms | 7.6 ms | ~20 ms |
+
+At 1M vectors, use `--index ivf`. A flat index reads all 1.5 GB of vectors per
+query; IVF touches roughly `nprobe/nlist` of them.
 
 ## Multi-signal re-rank
 
-| Re-rank batch size | Time | Per-candidate |
-|---|---|---|
-| 100 | 18 ms | 0.18 ms |
-| 500 | 89 ms | 0.18 ms |
-| 1,000 | 178 ms | 0.18 ms |
+**Measured**, per candidate, varying skill-list sizes. The "before" column is
+the same benchmark against the previous implementation, which called
+`difflib.SequenceMatcher` on every (JD skill x candidate skill) pair, four
+times per candidate.
 
-*Linear scaling. The re-rank is dominated by Python overhead, not the
-signal math itself.*
+| JD skills | CV skills | Before | After | Speedup |
+|---|---|---|---|---|
+| 4 | 8 | 0.93 ms | 0.068 ms | 14x |
+| 6 | 12 | 1.65 ms | 0.077 ms | 21x |
+| 8 | 20 | 3.76 ms | 0.096 ms | 39x |
+| 11 | 30 | 6.52 ms | 0.117 ms | 55x |
+| 15 | 40 | 8.13 ms | 0.119 ms | 68x |
+
+Skills are a closed vocabulary, so matching is canonical set membership rather
+than string similarity — see `skills.py`. The remaining per-candidate cost is
+dominated by the job-title comparison, which is genuinely free text.
+
+## Candidate lookup
+
+**Measured**, 50,000 candidates, fetching 100 records:
+
+| Method | Time |
+|---|---|
+| Linear scan of the candidate file | 113.2 ms |
+| Byte-offset index (`candidate_store.py`) | 0.6 ms |
+
+The scan cost grows linearly with corpus size; the indexed lookup does not.
+
+## Sparse retrieval (BM25)
+
+**Measured**, top-100 selection from a score array:
+
+| Documents | `np.argsort` | `np.argpartition` |
+|---|---|---|
+| 100,000 | 2.9 ms | 0.35 ms |
+| 1,000,000 | 51.3 ms | 4.8 ms |
+
+This is selection only. `rank_bm25` is pure Python and `get_scores` touches
+every document, so it dominates sparse retrieval well before 1M docs — move to
+a native index (bm25s, Tantivy, Lucene) past roughly 200K documents.
 
 ## Memory
+
+**Projected**, computed from vector dimensions (N x dim x 4 bytes plus
+overhead) rather than measured RSS.
 
 | Resumes | Index loaded | Peak search | Steady-state |
 |---|---|---|---|
@@ -70,14 +146,21 @@ signal math itself.*
 
 ## Comparison to enterprise vendors
 
-| Vendor | Search latency (their published #s) | RecruitProof | Notes |
-|---|---|---|---|
-| LinkedIn Recruiter | 5–15 sec | 18 ms (500K) | 280× faster |
-| Eightfold | 3–8 sec | 18 ms | 170× faster |
-| SeekOut | 4–10 sec | 18 ms | 220× faster |
+Comparing our measured latency to vendors' published figures is not
+apples-to-apples: their numbers cover a full hosted request (network, auth,
+multi-tenant query planning, result hydration) while ours cover local
+retrieval and ranking on a warm in-process index. The architectural
+difference is real and large, but a specific multiplier would be
+manufactured precision, so this table gives orders of magnitude only.
 
-*Competitor numbers from their public docs / G2 reviews. RecruitProof numbers
-from this benchmark.*
+| System | Published / measured latency | Shape of the number |
+|---|---|---|
+| Hosted enterprise search | seconds | Full network round trip, multi-tenant |
+| RecruitProof | tens of milliseconds | Local in-process index, warm |
+
+*Vendor figures come from their public documentation and G2 reviews and are
+not independently verified. Benchmark against your own corpus before relying
+on any comparison.*
 
 ## Scalability ceiling
 
