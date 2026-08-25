@@ -6,7 +6,6 @@
 - ✅ BM25 sparse retrieval + RRF hybrid fusion
 - ✅ 5-signal MultiSignalRanker (Sem 40 + Role 20 + Skill 15 + Behav 15 + Career 10)
 - ✅ 4-agent screening pipeline (Sourcing → Screen → DeepEval → Explain)
-- ✅ Workday / Greenhouse / Lever / Ashby ATS connectors (form schemas + evasion profiles)
 - ✅ Competitive intelligence + pricing calculator
 - ✅ PDF/DOCX ingestion pipeline
 - ✅ Local LLM support (Ollama) + OpenAI fallback

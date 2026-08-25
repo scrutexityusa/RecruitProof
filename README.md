@@ -20,7 +20,7 @@ RecruitProof gives you:
 - **Sub-5ms search** across 1M+ profiles
 - **Explainable scores** for every candidate
 - **Local-first deployment** — your data never leaves your network
-- **Read-only ATS connectors** — we never write to your Encore data
+- **Ingest-only by design** — RecruitProof reads exported files; no write path into your ATS exists in the codebase
 - **Designed to significantly reduce infrastructure and licensing costs** compared with traditional enterprise ATS deployments. See [BUSINESS.md](BUSINESS.md) for example TCO scenarios.
 
 ---
@@ -62,7 +62,7 @@ See [BUSINESS.md](BUSINESS.md) for the full TCO analysis.
 - **Local-first** — your data never leaves your network
 - **Explainable scoring** — every rank comes with a reason
 - **Audit logging** — every search is recorded
-- **Read-only ATS connectors** — we never modify your data
+- **Ingest-only by design** — no code in this repo writes to your ATS
 - **One-click rollback** — revert any migration in seconds
 
 See [SECURITY.md](SECURITY.md) and [AUDIT_AND_COMPLIANCE.md](AUDIT_AND_COMPLIANCE.md).

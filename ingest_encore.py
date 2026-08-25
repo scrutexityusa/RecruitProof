@@ -8,7 +8,7 @@ and produces a clean candidates.jsonl ready for `precompute.py`.
 Pipeline:
     1. Unzip the archive
     2. Walk the extracted tree, classify each file by extension
-    3. Extract text via PyPDF2 (PDF) or python-docx (DOCX)
+    3. Extract text via pypdf (PDF) or python-docx (DOCX)
     4. Deduplicate via SHA-256 content hash + (email + name + phone) heuristic
     5. Extract structured metadata (name, email, phone, skills) where possible
     6. Write candidates.jsonl + failed_files.csv + duplicates.csv + ingest_report.json
@@ -46,7 +46,11 @@ from typing import Dict, List, Optional, Tuple
 def _extract_pdf(path: str) -> Tuple[str, float]:
     """Extract text from a PDF. Returns (text, confidence)."""
     try:
-        from PyPDF2 import PdfReader
+        # pypdf supersedes PyPDF2, which is unmaintained. Same API.
+        try:
+            from pypdf import PdfReader
+        except ImportError:  # pragma: no cover - legacy installs
+            from PyPDF2 import PdfReader
         reader = PdfReader(path)
         text_parts = []
         for page in reader.pages:

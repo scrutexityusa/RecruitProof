@@ -12,11 +12,14 @@
 # Stop:            docker-compose down
 # Upgrade:         git pull && docker-compose pull && docker-compose up -d
 
-version: "3.9"
-
 services:
   recruitproof:
     image: scrutexity/recruitproof:0.3.0
+    # Build locally when the published image isn't available, so a fresh
+    # `git clone && docker-compose up -d` works as DEPLOYMENT.md describes.
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: recruitproof
     restart: unless-stopped
     ports:
@@ -24,8 +27,13 @@ services:
     volumes:
       # Persistent data: candidates, FAISS index, BM25 corpus, backups, HF cache
       - ./data:/data
-      # Environment file (read-only inside the container)
-      - ./.env:/app/.env:ro
+    # env_file actually injects these into the process environment. The previous
+    # `- ./.env:/app/.env:ro` volume mount only placed the file in the container,
+    # where nothing read it — so RECRUITPROOF_API_KEY, BACKUP_ENCRYPTION_KEY and
+    # the S3 credentials never reached the app and the API silently ran on its
+    # default key.
+    env_file:
+      - .env
     environment:
       - RECRUITPROOF_DATA_DIR=/data
       - HF_HOME=/data/.hf_cache

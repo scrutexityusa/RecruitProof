@@ -1,0 +1,57 @@
+# Keep secrets, history, and data out of the image layers.
+#
+# The build does `COPY . /app`. Without this file, a local .env, the whole .git
+# history, and any ingested candidate data get baked into a layer — and a file
+# copied in one layer stays recoverable from the image even if a later layer
+# deletes it.
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Version control
+.git
+.gitignore
+.github
+
+# Candidate data and built indexes — mounted at runtime, never baked in
+data/
+output/
+output_ivf/
+runs/
+demo/demo_data/
+*.jsonl
+
+# Backups
+*.tar.gz
+*.tar.gz.enc
+
+# Model cache (downloaded or bind-mounted at runtime)
+.hf_cache/
+*.bin
+*.safetensors
+
+# Python build artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# Node (the dashboard builds separately)
+recproof/node_modules/
+recproof/.next/
+
+# Distribution bundles
+*.zip
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

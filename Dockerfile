@@ -23,14 +23,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /build
 
-# Install Python deps to a dedicated prefix so we can copy them cleanly
+# Install Python deps to a dedicated prefix so we can copy them cleanly.
+# Everything comes from requirements.txt — no second, hand-maintained list.
+# A duplicated inline install is how the two drifted apart: the image worked
+# while every bare-metal `pip install -r requirements.txt` was missing nine
+# packages the code imports.
 COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt \
-    && pip install --no-cache-dir --prefix=/install \
-        fastapi==0.128.0 uvicorn[standard]==0.44.0 \
-        PyPDF2==3.0.0 python-docx==1.1.0 \
-        reportlab==4.4.9 \
-        cryptography
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # Pre-download the embedding model so the container starts fast on first run
 # (~440MB for all-MiniLM-L6-v2). Skipped if HF_HOME is bind-mounted at runtime.

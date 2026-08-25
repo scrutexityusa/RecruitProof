@@ -1,9 +1,16 @@
 # Integrations
 
-## Read-only by default
+## Read-only by design
 
-All RecruitProof integrations are **read-only by default**. We never modify
-your source systems without explicit per-action approval.
+RecruitProof ingests exports. It has no write path into any source system —
+not as a policy toggle, but because no write code exists in the repository.
+The only ingestion module is `ingest_encore.py`, which reads a ZIP of PDF/DOCX
+files from local disk.
+
+**Status legend.** ✅ Production means shipped code you can run today.
+🔄 Planned means designed and scheduled, with no implementation in this
+repository yet. Only the file-export paths are ✅ — every API connector below
+is 🔄, including ones previously listed as production.
 
 ## Encore
 
@@ -19,7 +26,7 @@ your source systems without explicit per-action approval.
 2. Drop the zip into `/imports/encore/`
 3. RecruitProof handles the rest
 
-**Production path (read-only API):**
+**Production path (read-only API) — planned, not yet implemented:**
 1. Provide Encore API credentials (read-only scope)
 2. RecruitProof syncs every 24 hours
 3. New resumes in Encore appear in RecruitProof within 24 hours
@@ -37,32 +44,32 @@ your source systems without explicit per-action approval.
 
 | Capability | Status | Notes |
 |---|---|---|
-| Resume export | ✅ Production | Via Harvest API |
-| Read-only API connector | ✅ Production | Greenhouse Harvest API (REST, well-documented) |
-| Job sync (Greenhouse → RecruitProof) | ✅ Production | Pulls active jobs every hour |
+| Resume export (PDF/DOCX zip) | ✅ Production | Same file pipeline as Encore |
+| Read-only API connector | 🔄 Planned | Greenhouse Harvest API (REST, well-documented) — not yet implemented |
+| Job sync (Greenhouse → RecruitProof) | 🔄 Planned | Requires the API connector above |
 | Application sync (RecruitProof → Greenhouse) | 🚫 Not planned | Use Greenhouse's own UI for applying |
 
 ## Lever
 
 | Capability | Status | Notes |
 |---|---|---|
-| Resume export | ✅ Production | Via Lever API |
-| Read-only API connector | ✅ Production | Lever REST API |
-| Job sync | ✅ Production | Pulls posted jobs every hour |
+| Resume export (PDF/DOCX zip) | ✅ Production | Same file pipeline as Encore |
+| Read-only API connector | 🔄 Planned | Lever REST API — not yet implemented |
+| Job sync | 🔄 Planned | Requires the API connector above |
 
 ## Ashby
 
 | Capability | Status | Notes |
 |---|---|---|
-| Resume export | ✅ Production | Via Ashby API |
-| Read-only API connector | ✅ Production | Ashby GraphQL API |
-| Job sync | ✅ Production | Pulls active jobs every hour |
+| Resume export (PDF/DOCX zip) | ✅ Production | Same file pipeline as Encore |
+| Read-only API connector | 🔄 Planned | Ashby GraphQL API — not yet implemented |
+| Job sync | 🔄 Planned | Requires the API connector above |
 
 ## SmartRecruiters
 
 | Capability | Status | Notes |
 |---|---|---|
-| Resume export | ✅ Production | Via SR API |
+| Resume export (PDF/DOCX zip) | ✅ Production | Same file pipeline as Encore |
 | Read-only API connector | 🔄 Phase 2 | Scheduled Q4 2026 |
 
 ## LinkedIn Recruiter

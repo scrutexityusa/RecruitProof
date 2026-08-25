@@ -45,7 +45,6 @@
 | `ranker.py` | 5-signal MultiSignalRanker |
 | `agents.py` | 4-agent screening pipeline |
 | `agent_pipeline.py` | Agentic mode CLI |
-| `ats_connectors.py` | Workday/Greenhouse/Lever/Ashby connectors |
 | `competitive_intel.py` | Pricing + savings calculator |
 | `ui.py` | ANSI-color terminal UI |
 | `precompute.py` | JSONL/CSV → embeddings → FAISS+BM25 index |

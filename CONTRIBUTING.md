@@ -117,9 +117,10 @@ Use `pytest.fixture` for shared setup. Use `tmp_path` for filesystem tests.
 
 ## Architecture primer (read this before non-trivial contributions)
 
-RecruitProof is hexagonal: domain logic (`ranker.py`, `jd_parser.py`,
-`hybrid_retrieval.py`) has zero I/O dependencies. Adapters (`faiss_index.py`,
-`embedder.py`, `ats_connectors.py`) speak to the outside world. Ports are
+RecruitProof is hexagonal: domain logic (`ranker.py`, `jd_parser.py`, `skills.py`,
+`seniority.py`, `hybrid_retrieval.py`) has zero I/O dependencies. Adapters
+(`faiss_index.py`, `embedder.py`, `ingest_encore.py`) speak to the outside
+world. Ports are
 the function signatures in the domain layer.
 
 **Don't** add `import requests` or `import faiss` to `ranker.py`.
@@ -133,7 +134,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full picture.
 
 - 🐛 **Bug fixes** — especially around PDF extraction edge cases, fuzzy skill matching, and FAISS index corruption recovery
 - 🚀 **Performance** — anything that reduces p99 latency or memory footprint
-- 🔌 **New ATS connectors** — SmartRecruiters, iCIMS, BambooHR, Jobvite (follow the pattern in `ats_connectors.py`)
+- 🔌 **New export formats** — read-only importers for SmartRecruiters, iCIMS, BambooHR, Jobvite archives (follow the pattern in `ingest_encore.py`)
 - 🌍 **Internationalization** — non-English JD parsing, non-Latin name handling
 - 📚 **Docs** — typo fixes, clearer examples, new tutorials
 - 🧪 **Tests** — especially edge cases that have bitten you in production
