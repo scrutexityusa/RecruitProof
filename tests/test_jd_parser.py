@@ -3,11 +3,11 @@ tests/test_jd_parser.py — Unit tests for the JD parser
 =====================================================
 
 Tests extraction of title, seniority, required vs. nice-to-have skills,
-min YoE, location, and remote/visa flags from free-form JD text.
+min YoE, location, and remote/sponsorship flags from free-form JD text.
 """
-import pytest
-from jd_parser import parse_jd
 
+
+from jd_parser import parse_jd
 
 SAMPLE_JD = """Senior Backend Engineer, Payments
 
@@ -73,9 +73,25 @@ def test_remote_ok_flag():
     assert jd["remote_ok"] is True
 
 
-def test_visa_required_flag():
+def test_sponsorship_available_flag():
+    """The sample JD says "We offer visa sponsorship", so this is a yes.
+
+    The old boolean was called `visa_required`, which named the fact
+    backwards, and was set by mere mention of the word "sponsorship" — so
+    "we are unable to offer visa sponsorship" also produced True.
+    """
     jd = parse_jd(SAMPLE_JD)
-    assert jd["visa_required"] is True
+    assert jd["sponsorship_available"] == "yes"
+
+
+def test_sponsorship_negation_is_understood():
+    jd = parse_jd("Data Engineer\nWe are unable to offer visa sponsorship for this role.")
+    assert jd["sponsorship_available"] == "no"
+
+
+def test_sponsorship_unstated_is_none():
+    jd = parse_jd("Data Engineer\nGreat team, competitive pay.")
+    assert jd["sponsorship_available"] is None
 
 
 def test_inline_jd_text():

@@ -10,6 +10,7 @@ Usage:
     python scripts/generate_demo_data.py
     python scripts/generate_demo_data.py --count 100000   # larger demo
 """
+
 import argparse
 import subprocess
 import sys
@@ -28,30 +29,59 @@ def main():
 
     # 1) Generate candidates
     print(f"[demo_data] generating {args.count:,} candidates → {args.out}")
-    subprocess.run([
-        sys.executable, str(REPO_ROOT / "generate_synthetic_data.py"),
-        "--count", str(args.count), "--out", args.out,
-    ], check=True, cwd=str(REPO_ROOT))
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "generate_synthetic_data.py"),
+            "--count",
+            str(args.count),
+            "--out",
+            args.out,
+        ],
+        check=True,
+        cwd=str(REPO_ROOT),
+    )
 
     # 2) Build the hybrid index
     print(f"\n[demo_data] building hybrid index → {args.index_dir}")
-    subprocess.run([
-        sys.executable, str(REPO_ROOT / "precompute.py"),
-        "--candidates", args.out,
-        "--output", args.index_dir,
-        "--model", args.model, "--index", "flat", "--hybrid",
-    ], check=True, cwd=str(REPO_ROOT))
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "precompute.py"),
+            "--candidates",
+            args.out,
+            "--output",
+            args.index_dir,
+            "--model",
+            args.model,
+            "--index",
+            "flat",
+            "--hybrid",
+        ],
+        check=True,
+        cwd=str(REPO_ROOT),
+    )
 
     # 3) Smoke test
-    print(f"\n[demo_data] smoke test: searching against the new index")
-    subprocess.run([
-        sys.executable, str(REPO_ROOT / "search.py"),
-        "--jd", str(REPO_ROOT / "data" / "sample_jd.txt"),
-        "--top", "5", "--hybrid", "--candidates", args.out,
-    ], check=True, cwd=str(REPO_ROOT))
+    print("\n[demo_data] smoke test: searching against the new index")
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "search.py"),
+            "--jd",
+            str(REPO_ROOT / "data" / "sample_jd.txt"),
+            "--top",
+            "5",
+            "--hybrid",
+            "--candidates",
+            args.out,
+        ],
+        check=True,
+        cwd=str(REPO_ROOT),
+    )
 
     print(f"\n[demo_data] DONE — index ready at {args.index_dir}")
-    print(f"  Next: make dev  (starts the API server)")
+    print("  Next: make dev  (starts the API server)")
 
 
 if __name__ == "__main__":

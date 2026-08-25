@@ -31,6 +31,7 @@ Usage:
     #   "extraction_confidence": 0.85,
     # }
 """
+
 from __future__ import annotations
 
 import re
@@ -42,15 +43,51 @@ from typing import Dict, List, Optional, Tuple
 
 # Common job title keywords — used to identify the first "title-like" line
 _TITLE_KEYWORDS = [
-    "engineer", "developer", "manager", "director", "lead", "architect",
-    "scientist", "analyst", "designer", "consultant", "specialist",
-    "administrator", "coordinator", "officer", "head", "vp", "chief",
-    "intern", "junior", "senior", "staff", "principal", "founder",
-    "ceo", "cto", "cfo", "coo", "cio", "president", "partner",
+    "engineer",
+    "developer",
+    "manager",
+    "director",
+    "lead",
+    "architect",
+    "scientist",
+    "analyst",
+    "designer",
+    "consultant",
+    "specialist",
+    "administrator",
+    "coordinator",
+    "officer",
+    "head",
+    "vp",
+    "chief",
+    "intern",
+    "junior",
+    "senior",
+    "staff",
+    "principal",
+    "founder",
+    "ceo",
+    "cto",
+    "cfo",
+    "coo",
+    "cio",
+    "president",
+    "partner",
 ]
 
 # Seniority prefixes (used for title_progressed detection)
-_SENIORITY_ORDER = ["intern", "junior", "associate", "mid", "senior", "staff", "principal", "director", "vp", "cto"]
+_SENIORITY_ORDER = [
+    "intern",
+    "junior",
+    "associate",
+    "mid",
+    "senior",
+    "staff",
+    "principal",
+    "director",
+    "vp",
+    "cto",
+]
 
 # Location patterns: "City, ST" or "City, Country" or "City, ST 12345"
 _LOCATION_RE = re.compile(
@@ -72,7 +109,8 @@ _DATE_RANGE_RE = re.compile(
     r"(?:^|\n)\s*"
     r"(?:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)?"
     r"(\d{4})\s*[-–—to]+\s*"
-    r"(?:(Present|Current|Now|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)?(\d{4}|Present|Current|Now)?"
+    r"(?:(Present|Current|Now|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+    r"[a-z]*\.?\s+)?(\d{4}|Present|Current|Now)?"
     r"\s*(?:$|\n)",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -81,8 +119,11 @@ _DATE_RANGE_RE = re.compile(
 _TITLE_COMPANY_RE = re.compile(
     r"(?:^|\n)\s*"
     r"((?:Senior|Sr\.?|Junior|Jr\.?|Staff|Principal|Lead|Head of|VP of|Chief|Director of)?\s*"
-    r"(?:Software|Backend|Frontend|Full[\s-]?Stack|Data|ML|Machine Learning|DevOps|Platform|Cloud|Security|Product|Mobile|iOS|Android|Site Reliability|Infrastructure|Systems|Application)?\s*"
-    r"(?:Engineer|Developer|Architect|Scientist|Manager|Lead|Specialist|Analyst|Designer|Consultant|Administrator|Coordinator|Officer|Director))\s*"
+    r"(?:Software|Backend|Frontend|Full[\s-]?Stack|Data|ML|Machine Learning|DevOps"
+    r"|Platform|Cloud|Security|Product|Mobile|iOS|Android|Site Reliability"
+    r"|Infrastructure|Systems|Application)?\s*"
+    r"(?:Engineer|Developer|Architect|Scientist|Manager|Lead|Specialist|Analyst"
+    r"|Designer|Consultant|Administrator|Coordinator|Officer|Director))\s*"
     r"(?:@|at|,\s*|-{1,2})\s*"
     r"([A-Z][A-Za-z0-9&.'-]*(?:\s[A-Z][A-Za-z0-9&.'-]+){0,3})\s*"
     r"(?:$|\n|\.|,)",
@@ -97,9 +138,10 @@ _PRESENT_RE = re.compile(r"\b(present|current|now)\b", re.IGNORECASE)
 # Extraction functions
 # ---------------------------------------------------------------------------
 
+
 def _extract_location(text: str) -> str:
     """Extract the most likely location (city, state/country).
-    
+
     Looks for "City, ST" or "City, Country" patterns.
     Prioritizes lines that look like address lines (short, near the top).
     """
@@ -115,29 +157,100 @@ def _extract_location(text: str) -> str:
             state = m.group(2)
             # Sanity: skip if city is actually a name (single word that looks like a name)
             if len(city) > 2 and state in [
-                "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID",
-                "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS",
-                "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK",
-                "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV",
-                "WI", "WY", "DC",
+                "AL",
+                "AK",
+                "AZ",
+                "AR",
+                "CA",
+                "CO",
+                "CT",
+                "DE",
+                "FL",
+                "GA",
+                "HI",
+                "ID",
+                "IL",
+                "IN",
+                "IA",
+                "KS",
+                "KY",
+                "LA",
+                "ME",
+                "MD",
+                "MA",
+                "MI",
+                "MN",
+                "MS",
+                "MO",
+                "MT",
+                "NE",
+                "NV",
+                "NH",
+                "NJ",
+                "NM",
+                "NY",
+                "NC",
+                "ND",
+                "OH",
+                "OK",
+                "OR",
+                "PA",
+                "RI",
+                "SC",
+                "SD",
+                "TN",
+                "TX",
+                "UT",
+                "VT",
+                "VA",
+                "WA",
+                "WV",
+                "WI",
+                "WY",
+                "DC",
             ]:
                 return f"{city}, {state}"
         # Look for "City, Country" pattern (international)
-        m2 = re.search(r"\b([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+){0,2}),\s*([A-Z][a-zA-Z]{2,20})\b", stripped)
+        m2 = re.search(
+            r"\b([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+){0,2}),\s*([A-Z][a-zA-Z]{2,20})\b", stripped
+        )
         if m2:
             city = m2.group(1)
             country = m2.group(2)
             # Skip common false positives (education/institution lines + title lines)
             city_lower = city.lower()
-            skip_cities = {"education", "experience", "skills", "summary", "work",
-                           "computer science", "bachelor", "master", "phd", "university",
-                           "b.s", "m.s", "b.a", "m.a", "mba"}
+            skip_cities = {
+                "education",
+                "experience",
+                "skills",
+                "summary",
+                "work",
+                "computer science",
+                "bachelor",
+                "master",
+                "phd",
+                "university",
+                "b.s",
+                "m.s",
+                "b.a",
+                "m.a",
+                "mba",
+            }
             # Also skip if the "city" contains title keywords (it's a title line, not a location)
             has_title_kw = any(kw in city_lower for kw in _TITLE_KEYWORDS)
             if city_lower not in skip_cities and not has_title_kw:
                 # Also skip if country is a known institution abbreviation or company suffix
-                if country.upper() not in ["MIT", "STANFORD", "BERKELEY", "HARVARD",
-                                            "SQUARE", "STRIPE", "GOOGLE", "META", "APPLE"]:
+                if country.upper() not in [
+                    "MIT",
+                    "STANFORD",
+                    "BERKELEY",
+                    "HARVARD",
+                    "SQUARE",
+                    "STRIPE",
+                    "GOOGLE",
+                    "META",
+                    "APPLE",
+                ]:
                     return f"{city}, {country}"
     return ""
 
@@ -189,7 +302,7 @@ def _parse_date_ranges(text: str) -> List[Tuple[Optional[int], Optional[int]]]:
 
 def _extract_current_title_and_company(text: str) -> Tuple[str, str]:
     """Extract the most recent job title and company.
-    
+
     Strategy:
     1. Look for "Title @ Company" / "Title at Company" patterns
     2. Look for date-range-prefixed entries (most recent first)
@@ -231,7 +344,7 @@ def _extract_current_title_and_company(text: str) -> Tuple[str, str]:
 
 def _strip_name_prefix(line: str) -> str:
     """Strip leading 'Name — ' or 'Name - ' prefix from a title line.
-    
+
     e.g. 'Maya Chen — Senior Backend Engineer' → 'Senior Backend Engineer'
     """
     return re.sub(r"^[A-Z][a-zA-Z]+\s+[A-Z][a-zA-Z]+\s*[—–-]\s*", "", line).strip()
@@ -294,7 +407,7 @@ def _extract_previous_companies(text: str) -> List[str]:
 
 def _detect_title_progression(text: str) -> bool:
     """Detect if the candidate's title progressed (got more senior over time).
-    
+
     Looks for multiple title mentions and checks if seniority increased.
     """
     # Find all title-like lines
@@ -306,12 +419,13 @@ def _detect_title_progression(text: str) -> bool:
             # Extract just the title part (before @ or at)
             title_only = re.split(r"\s+[@,]\s+|\s+at\s+", stripped)[0]
             titles_found.append(title_only.lower())
-    
+
     if len(titles_found) < 2:
         return False
-    
+
     # Check if any seniority keyword appears later that's higher than earlier
     from ranker import SENIORITY_BANDS, detect_seniority
+
     bands = [SENIORITY_BANDS.get(detect_seniority(t), 4) for t in titles_found]
     # If the max band > min band, there was progression
     return max(bands) > min(bands)
@@ -338,9 +452,10 @@ def _extract_current_tenure(text: str) -> Optional[float]:
 # Main enrichment function
 # ---------------------------------------------------------------------------
 
+
 def enrich_candidate(text: str) -> Dict:
     """Extract structured fields from raw resume text.
-    
+
     Returns a dict with:
         current_title: str
         current_company: str
@@ -365,11 +480,17 @@ def enrich_candidate(text: str) -> Dict:
         prev_companies.remove(company)
 
     # Confidence: how many of the 7 fields were populated?
-    fields_populated = sum([
-        bool(title), bool(company), yoe is not None, bool(location),
-        tenure is not None, True,  # title_progressed is always bool (True or False)
-        len(prev_companies) > 0,
-    ])
+    fields_populated = sum(
+        [
+            bool(title),
+            bool(company),
+            yoe is not None,
+            bool(location),
+            tenure is not None,
+            True,  # title_progressed is always bool (True or False)
+            len(prev_companies) > 0,
+        ]
+    )
     confidence = round(fields_populated / 7.0, 2)
 
     return {

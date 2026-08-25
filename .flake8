@@ -1,0 +1,30 @@
+[flake8]
+# black owns code formatting at 100 columns (see `make format`). flake8's bound
+# sits above it so the linter doesn't fight the formatter over long string
+# literals and regexes, which black deliberately never splits.
+max-line-length = 120
+max-complexity = 15
+extend-ignore =
+    E203,
+    W503
+
+exclude =
+    .git,
+    .venv,
+    venv,
+    __pycache__,
+    recproof,
+    output,
+    output_ivf,
+    runs,
+    data
+
+per-file-ignores =
+    # These modules bootstrap sys.path so the engine imports cleanly when run
+    # from the repo root as a script. The imports below that call are
+    # deliberate, not misplaced.
+    api_server.py:E402
+    benchmark.py:E402
+    agent_pipeline.py:E402
+    pilot_executor.py:E402
+    pilot_run.py:E402

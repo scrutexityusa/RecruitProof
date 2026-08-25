@@ -31,6 +31,7 @@ Sources stolen:
   - ankman007/job-prep-ai — hybrid retrieval pattern + RRF fusion
   - Beir / RRF literature  — the canonical fusion formula
 """
+
 from __future__ import annotations
 
 import json
@@ -48,7 +49,6 @@ from rank_bm25 import BM25Okapi
 
 from embedder import build_resume_text
 
-
 # ----------------------------------------------------------------- tokenizer
 
 _SKILL_TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9+#.]*", re.IGNORECASE)
@@ -56,13 +56,73 @@ _SKILL_TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9+#.]*", re.IGNORECASE)
 # Common stopwords we want to filter before BM25 scoring. Skill gazetteer
 # entries like "go", "c++", "r" are protected via PROTECTED_TOKENS.
 _STOPWORDS = {
-    "the", "and", "for", "with", "you", "are", "our", "have", "will", "from",
-    "this", "that", "your", "all", "but", "not", "who", "can", "their", "they",
-    "them", "what", "when", "where", "how", "why", "into", "out", "about",
-    "was", "were", "been", "being", "has", "had", "did", "does", "done",
-    "more", "most", "some", "any", "each", "other", "than", "then", "so",
-    "if", "or", "as", "at", "by", "in", "of", "on", "to", "up", "us", "we",
-    "an", "is", "it", "be", "do", "no", "yes", "i",
+    "the",
+    "and",
+    "for",
+    "with",
+    "you",
+    "are",
+    "our",
+    "have",
+    "will",
+    "from",
+    "this",
+    "that",
+    "your",
+    "all",
+    "but",
+    "not",
+    "who",
+    "can",
+    "their",
+    "they",
+    "them",
+    "what",
+    "when",
+    "where",
+    "how",
+    "why",
+    "into",
+    "out",
+    "about",
+    "was",
+    "were",
+    "been",
+    "being",
+    "has",
+    "had",
+    "did",
+    "does",
+    "done",
+    "more",
+    "most",
+    "some",
+    "any",
+    "each",
+    "other",
+    "than",
+    "then",
+    "so",
+    "if",
+    "or",
+    "as",
+    "at",
+    "by",
+    "in",
+    "of",
+    "on",
+    "to",
+    "up",
+    "us",
+    "we",
+    "an",
+    "is",
+    "it",
+    "be",
+    "do",
+    "no",
+    "yes",
+    "i",
 }
 
 # Skill tokens must never be filtered even if they look like stopwords.
@@ -88,6 +148,7 @@ def tokenize(text: str) -> List[str]:
 
 # ----------------------------------------------------------------- BM25 index
 
+
 @dataclass
 class BM25Index:
     """Tokenized corpus + BM25Okapi index + id side-table.
@@ -99,6 +160,7 @@ class BM25Index:
     The BM25Okapi object itself is rebuilt from the corpus on load (it's not
     trivially serializable).
     """
+
     corpus_tokens: List[List[str]] = field(default_factory=list)
     candidate_ids: List[str] = field(default_factory=list)
     avg_doc_len: float = 0.0
@@ -151,8 +213,9 @@ class BM25Index:
         with open(os.path.join(out_dir, "bm25_ids.json"), "w") as f:
             json.dump(self.candidate_ids, f)
         with open(os.path.join(out_dir, "bm25_meta.json"), "w") as f:
-            json.dump({"count": len(self.candidate_ids),
-                       "avg_doc_len": self.avg_doc_len}, f, indent=2)
+            json.dump(
+                {"count": len(self.candidate_ids), "avg_doc_len": self.avg_doc_len}, f, indent=2
+            )
 
     @classmethod
     def load(cls, out_dir: str) -> "BM25Index":
@@ -162,14 +225,18 @@ class BM25Index:
             candidate_ids = json.load(f)
         with open(os.path.join(out_dir, "bm25_meta.json")) as f:
             meta = json.load(f)
-        obj = cls(corpus_tokens=corpus_tokens, candidate_ids=candidate_ids,
-                  avg_doc_len=meta.get("avg_doc_len", 0.0))
+        obj = cls(
+            corpus_tokens=corpus_tokens,
+            candidate_ids=candidate_ids,
+            avg_doc_len=meta.get("avg_doc_len", 0.0),
+        )
         # BM25Okapi is rebuilt on demand (constructor is fast for ≤1M docs)
         obj._bm25 = BM25Okapi(corpus_tokens)
         return obj
 
 
 # ----------------------------------------------------------------- RRF fusion
+
 
 def reciprocal_rank_fusion(
     dense_ranked: List[Tuple[str, float, int]],
@@ -205,6 +272,7 @@ def reciprocal_rank_fusion(
 
 
 # ----------------------------------------------------------------- Hybrid retriever
+
 
 class HybridRetriever:
     """Combines a FAISSIndex (dense) and BM25Index (sparse) via RRF.
@@ -242,6 +310,7 @@ class HybridRetriever:
             - debug_info: dict with per-stage counts and timings
         """
         import time as _time
+
         t0 = _time.time()
         if fetch_k is None:
             fetch_k = min(top_k * 5, len(self.faiss_index.candidate_ids))
@@ -249,8 +318,9 @@ class HybridRetriever:
         # 1) Dense retrieval (FAISS)
         t_dense = _time.time()
         if self.embedder is None:
-            raise RuntimeError("HybridRetriever needs an embedder for the query. "
-                               "Pass one to the constructor.")
+            raise RuntimeError(
+                "HybridRetriever needs an embedder for the query. " "Pass one to the constructor."
+            )
         jd_vec = self.embedder.encode_one(query_text, is_query=True)
         sims, idxs = self.faiss_index.search(jd_vec, top_k=fetch_k)
         dense_ranked: List[Tuple[str, float, int]] = []

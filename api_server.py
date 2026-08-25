@@ -31,9 +31,9 @@ Or via Docker / Make:
   make dev
   make docker-run
 """
+
 from __future__ import annotations
 
-import json
 import os
 import sys
 import time
@@ -41,9 +41,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 # Make the engine modules importable when running from the repo root
@@ -52,18 +52,19 @@ sys.path.insert(0, str(Path(__file__).parent))
 from embedder import ResumeEmbedder
 from faiss_index import FAISSIndex
 from jd_parser import parse_jd
-from ranker import CandidateScore, MultiSignalRanker, generate_reasoning
+from ranker import MultiSignalRanker, generate_reasoning
 
 # Optional hybrid retrieval
 try:
     from hybrid_retrieval import BM25Index, HybridRetriever
+
     _HAS_HYBRID = True
 except ImportError:
     _HAS_HYBRID = False
 
 # Optional: version metadata
 try:
-    from __version__ import __version__, __brand__
+    from __version__ import __brand__, __version__
 except ImportError:
     __version__ = "0.3.0"
     __brand__ = "RecruitProof"
@@ -80,8 +81,9 @@ API_KEY = os.environ.get("RECRUITPROOF_API_KEY", "change-me-in-production")
 MODEL_KEY = os.environ.get("RECRUITPROOF_MODEL", "mini")
 
 # CORS — allow the Vercel frontend + localhost dev
-ALLOWED_ORIGINS = os.environ.get("RECRUITPROOF_CORS_ORIGINS",
-    "http://localhost:3000,http://localhost:8000,https://*.vercel.app").split(",")
+ALLOWED_ORIGINS = os.environ.get(
+    "RECRUITPROOF_CORS_ORIGINS", "http://localhost:3000,http://localhost:8000,https://*.vercel.app"
+).split(",")
 
 
 # ============================================================================
@@ -121,15 +123,21 @@ class AppState:
         try:
             if (INDEX_DIR / "candidates.faiss").exists():
                 self.index = FAISSIndex.load(str(INDEX_DIR))
-                print(f"[api] FAISS index loaded: {len(self.index.candidate_ids):,} candidates", file=sys.stderr)
+                print(
+                    f"[api] FAISS index loaded: {len(self.index.candidate_ids):,} candidates",
+                    file=sys.stderr,
+                )
             if _HAS_HYBRID and (INDEX_DIR / "bm25_corpus.json").exists():
                 self.bm25 = BM25Index.load(str(INDEX_DIR))
-                print(f"[api] BM25 index loaded: {len(self.bm25.candidate_ids):,} docs", file=sys.stderr)
+                print(
+                    f"[api] BM25 index loaded: {len(self.bm25.candidate_ids):,} docs",
+                    file=sys.stderr,
+                )
             self.embedder = ResumeEmbedder(model_key=MODEL_KEY)
             print(f"[api] Embedder loaded: {self.embedder.cfg['hf_name']}", file=sys.stderr)
             # Pre-warm the embedder with a dummy encode
             _ = self.embedder.encode_one("warmup", is_query=True)
-            print(f"[api] Embedder warmed", file=sys.stderr)
+            print("[api] Embedder warmed", file=sys.stderr)
         except Exception as e:
             print(f"[api] WARN: could not load index on startup: {e}", file=sys.stderr)
 
@@ -162,8 +170,10 @@ async def _startup():
 # Auth dependency
 # ============================================================================
 
-async def require_api_key(x_api_key: Optional[str] = Header(None, alias="x-api-key"),
-                          request: Request = None):
+
+async def require_api_key(
+    x_api_key: Optional[str] = Header(None, alias="x-api-key"), request: Request = None
+):
     """Validate the x-api-key header against RECRUITPROOF_API_KEY."""
     # Skip auth for health + openapi
     if request and request.url.path in ("/health", "/openapi.json", "/metrics"):
@@ -177,11 +187,16 @@ async def require_api_key(x_api_key: Optional[str] = Header(None, alias="x-api-k
 # Models
 # ============================================================================
 
+
 class SearchRequest(BaseModel):
     job_description: str = Field(..., min_length=10, description="Free-form job description text")
     top_k: int = Field(20, ge=1, le=500, description="Number of top candidates to return")
-    hybrid: bool = Field(True, description="Use hybrid retrieval (FAISS dense + BM25 sparse via RRF)")
-    recall_factor: int = Field(5, ge=1, le=20, description="FAISS fetches recall_factor*top_k before re-ranking")
+    hybrid: bool = Field(
+        True, description="Use hybrid retrieval (FAISS dense + BM25 sparse via RRF)"
+    )
+    recall_factor: int = Field(
+        5, ge=1, le=20, description="FAISS fetches recall_factor*top_k before re-ranking"
+    )
     dense_weight: float = Field(1.0, ge=0.0, le=10.0)
     sparse_weight: float = Field(1.0, ge=0.0, le=10.0)
 
@@ -218,12 +233,16 @@ class ShortlistCreate(BaseModel):
 # Helpers
 # ============================================================================
 
+
 def _candidate_lookup(candidate_ids: List[str]) -> Dict[str, Dict]:
     """Bulk-load candidate metadata for the given ids."""
     if not CANDIDATES_PATH or not os.path.exists(CANDIDATES_PATH):
         # Fall back to in-memory cache
-        return {cid: STATE.candidate_lookup.get(cid, {"id": cid, "name": cid}) for cid in candidate_ids}
+        return {
+            cid: STATE.candidate_lookup.get(cid, {"id": cid, "name": cid}) for cid in candidate_ids
+        }
     from precompute import detect_format, iter_csv, iter_jsonl
+
     needed = set(candidate_ids)
     out = {}
     fmt = detect_format(CANDIDATES_PATH)
@@ -237,11 +256,20 @@ def _candidate_lookup(candidate_ids: List[str]) -> Dict[str, Dict]:
     return out
 
 
-def _do_search(jd_text: str, top_k: int, hybrid: bool, recall_factor: int,
-               dense_weight: float, sparse_weight: float) -> tuple[list, dict, dict]:
+def _do_search(
+    jd_text: str,
+    top_k: int,
+    hybrid: bool,
+    recall_factor: int,
+    dense_weight: float,
+    sparse_weight: float,
+) -> tuple[list, dict, dict]:
     """Run the search pipeline. Returns (results, jd, timing)."""
     if STATE.index is None:
-        raise HTTPException(status_code=503, detail="FAISS index not loaded. POST /admin/reload or check server logs.")
+        raise HTTPException(
+            status_code=503,
+            detail="FAISS index not loaded. POST /admin/reload or check server logs.",
+        )
     t_total = time.time()
     timing = {}
 
@@ -260,14 +288,17 @@ def _do_search(jd_text: str, top_k: int, hybrid: bool, recall_factor: int,
     fetch_k = min(top_k * recall_factor, len(STATE.index.candidate_ids))
     if hybrid and STATE.bm25 is not None:
         retriever = HybridRetriever(STATE.index, STATE.bm25, embedder=STATE.embedder)
-        fused, debug = retriever.search(jd_text, top_k=fetch_k,
-                                         dense_weight=dense_weight, sparse_weight=sparse_weight)
+        fused, debug = retriever.search(
+            jd_text, top_k=fetch_k, dense_weight=dense_weight, sparse_weight=sparse_weight
+        )
         timing["faiss_ms"] = debug["dense_ms"]
         timing["sparse_ms"] = debug["sparse_ms"]
         timing["fuse_ms"] = debug["fuse_ms"]
         # Recover dense sims for the fused set
         dense_sims, dense_idxs = STATE.index.search(jd_vec, top_k=fetch_k)
-        sim_by_id = {STATE.index.candidate_ids[i]: float(s) for s, i in zip(dense_sims, dense_idxs) if i >= 0}
+        sim_by_id = {
+            STATE.index.candidate_ids[i]: float(s) for s, i in zip(dense_sims, dense_idxs) if i >= 0
+        }
         fetched_ids = [cid for cid, _, _ in fused]
         fetched_sims = [sim_by_id.get(cid, 0.0) for cid in fetched_ids]
     else:
@@ -302,23 +333,29 @@ def _do_search(jd_text: str, top_k: int, hybrid: bool, recall_factor: int,
     results = []
     for cs in top_n:
         cand = lookup.get(cs.candidate_id, {})
-        results.append(CandidateResult(
-            rank=cs.rank, candidate_id=cs.candidate_id,
-            name=cand.get("name", cs.candidate_id),
-            current_title=cand.get("current_title", ""),
-            current_company=cand.get("current_company", ""),
-            years_experience=cand.get("years_experience"),
-            location=cand.get("location", ""),
-            score_10=cs.score_10, signals=cs.signals,
-            matched_skills=cs.matched_skills, missing_skills=cs.missing_skills,
-            reasoning=cs.reasoning,
-        ))
+        results.append(
+            CandidateResult(
+                rank=cs.rank,
+                candidate_id=cs.candidate_id,
+                name=cand.get("name", cs.candidate_id),
+                current_title=cand.get("current_title", ""),
+                current_company=cand.get("current_company", ""),
+                years_experience=cand.get("years_experience"),
+                location=cand.get("location", ""),
+                score_10=cs.score_10,
+                signals=cs.signals,
+                matched_skills=cs.matched_skills,
+                missing_skills=cs.missing_skills,
+                reasoning=cs.reasoning,
+            )
+        )
     return results, jd, timing
 
 
 # ============================================================================
 # Endpoints
 # ============================================================================
+
 
 @app.get("/health", tags=["ops"])
 async def health():
@@ -339,13 +376,13 @@ async def health():
 async def metrics():
     """Prometheus-format metrics."""
     lines = [
-        f"# TYPE recruitproof_index_size gauge",
+        "# TYPE recruitproof_index_size gauge",
         f"recruitproof_index_size {len(STATE.index.candidate_ids) if STATE.index else 0}",
-        f"# TYPE recruitproof_hybrid_enabled gauge",
+        "# TYPE recruitproof_hybrid_enabled gauge",
         f"recruitproof_hybrid_enabled {1 if STATE.bm25 else 0}",
-        f"# TYPE recruitproof_audit_events_total counter",
+        "# TYPE recruitproof_audit_events_total counter",
         f"recruitproof_audit_events_total {len(STATE.audit_log)}",
-        f"# TYPE recruitproof_shortlists_total counter",
+        "# TYPE recruitproof_shortlists_total counter",
         f"recruitproof_shortlists_total {len(STATE.shortlists)}",
     ]
     return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain")
@@ -355,10 +392,16 @@ async def metrics():
 async def search(req: SearchRequest, _api_key: str = Depends(require_api_key)):
     """The killer endpoint: multi-signal ranked candidate search."""
     results, jd, timing = _do_search(
-        req.job_description, req.top_k, req.hybrid,
-        req.recall_factor, req.dense_weight, req.sparse_weight,
+        req.job_description,
+        req.top_k,
+        req.hybrid,
+        req.recall_factor,
+        req.dense_weight,
+        req.sparse_weight,
     )
-    STATE.audit("search", f"top-{req.top_k} hybrid={req.hybrid} → {len(results)} results", user=_api_key)
+    STATE.audit(
+        "search", f"top-{req.top_k} hybrid={req.hybrid} → {len(results)} results", user=_api_key
+    )
     return SearchResponse(
         query_jd_summary=req.job_description[:200],
         parsed_jd={k: v for k, v in jd.items() if k != "raw_text"},
@@ -378,8 +421,11 @@ async def get_candidate(candidate_id: str, _api_key: str = Depends(require_api_k
 
 
 @app.get("/candidates/{candidate_id}/explain", tags=["candidates"])
-async def explain_candidate(candidate_id: str, jd: str = Query(..., description="JD text to explain against"),
-                            _api_key: str = Depends(require_api_key)):
+async def explain_candidate(
+    candidate_id: str,
+    jd: str = Query(..., description="JD text to explain against"),
+    _api_key: str = Depends(require_api_key),
+):
     """Per-candidate signal breakdown + reasoning."""
     lookup = _candidate_lookup([candidate_id])
     if candidate_id not in lookup:
@@ -425,20 +471,31 @@ async def create_shortlist(req: ShortlistCreate, _api_key: str = Depends(require
     """Save a shortlist."""
     sid = str(uuid.uuid4())[:8]
     STATE.shortlists[sid] = {
-        "id": sid, "name": req.name, "jd_text": req.jd_text,
-        "candidate_ids": req.candidate_ids, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "id": sid,
+        "name": req.name,
+        "jd_text": req.jd_text,
+        "candidate_ids": req.candidate_ids,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    STATE.audit("create_shortlist", f"{req.name} ({len(req.candidate_ids)} candidates)", user=_api_key)
+    STATE.audit(
+        "create_shortlist", f"{req.name} ({len(req.candidate_ids)} candidates)", user=_api_key
+    )
     return STATE.shortlists[sid]
 
 
 @app.get("/audit/logs", tags=["audit"])
-async def audit_logs(limit: int = Query(100, ge=1, le=1000),
-                     offset: int = Query(0, ge=0),
-                     _api_key: str = Depends(require_api_key)):
+async def audit_logs(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    _api_key: str = Depends(require_api_key),
+):
     """Audit trail (paginated)."""
     total = len(STATE.audit_log)
-    events = STATE.audit_log[-(offset + limit):] if offset == 0 else STATE.audit_log[-(offset + limit):-offset]
+    events = (
+        STATE.audit_log[-(offset + limit) :]
+        if offset == 0
+        else STATE.audit_log[-(offset + limit) : -offset]
+    )
     return {"total": total, "limit": limit, "offset": offset, "events": list(reversed(events))}
 
 
@@ -447,7 +504,10 @@ async def reload_index(_api_key: str = Depends(require_api_key)):
     """Force-reload the FAISS + BM25 index from disk. Use after `precompute.py`."""
     STATE.load()
     STATE.audit("reload_index", "manual reload", user=_api_key)
-    return {"status": "reloaded", "index_size": len(STATE.index.candidate_ids) if STATE.index else 0}
+    return {
+        "status": "reloaded",
+        "index_size": len(STATE.index.candidate_ids) if STATE.index else 0,
+    }
 
 
 # ============================================================================
@@ -456,4 +516,5 @@ async def reload_index(_api_key: str = Depends(require_api_key)):
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("api_server:app", host="0.0.0.0", port=8000, reload=True)

@@ -23,18 +23,16 @@ Benchmark expectations (CPU, 4 cores, MiniLM-L6-v2):
     100K candidates → ~5 minutes
     1M candidates   → ~30-50 minutes (BGE) / ~15-20 min (MiniLM)
 """
+
 from __future__ import annotations
 
 import argparse
 import csv
 import json
-import os
 import sys
 import time
-from typing import Iterator, List
+from typing import Iterator, List, Optional
 
-import numpy as np
-from tqdm import tqdm
 
 from embedder import ResumeEmbedder, build_resume_text
 from faiss_index import FAISSIndex
@@ -43,6 +41,7 @@ from faiss_index import FAISSIndex
 # works for pure-dense use cases if rank-bm25 is not installed.
 try:
     from hybrid_retrieval import BM25Index
+
     _HAS_BM25 = True
 except ImportError:
     _HAS_BM25 = False
@@ -67,6 +66,7 @@ def _load_all_candidates(path: str, limit: Optional[int] = None) -> List[dict]:
 
 # ----------------------------------------------------------------- data load
 
+
 def iter_jsonl(path: str) -> Iterator[dict]:
     """Stream JSONL — one JSON candidate per line. Memory-friendly for 1M."""
     with open(path, "r", encoding="utf-8") as f:
@@ -90,8 +90,13 @@ def iter_csv(path: str) -> Iterator[dict]:
                 if k in row and isinstance(row[k], str) and row[k]:
                     row[k] = [s.strip() for s in row[k].split("|") if s.strip()]
             # coerce numerics
-            for k in ("years_experience", "last_active_days_ago", "response_rate",
-                       "promotions_last_5y", "current_tenure_years"):
+            for k in (
+                "years_experience",
+                "last_active_days_ago",
+                "response_rate",
+                "promotions_last_5y",
+                "current_tenure_years",
+            ):
                 if k in row and row[k]:
                     try:
                         row[k] = float(row[k]) if "." in str(row[k]) else int(row[k])
@@ -111,24 +116,40 @@ def detect_format(path: str) -> str:
 
 # ----------------------------------------------------------------- main
 
+
 def main():
-    ap = argparse.ArgumentParser(description="RecruitProof — build FAISS (+ optional BM25) index from candidate JSONL/CSV")
+    ap = argparse.ArgumentParser(
+        description="RecruitProof — build FAISS (+ optional BM25) index from candidate JSONL/CSV"
+    )
     ap.add_argument("--candidates", required=True, help="Path to candidates.jsonl or .csv")
     ap.add_argument("--output", default="output", help="Output dir for the FAISS index")
-    ap.add_argument("--model", choices=["bge", "mini"], default="mini",
-                    help="Embedding model: bge (768-d, accurate) or mini (384-d, fast). Default: mini")
-    ap.add_argument("--index", choices=["flat", "ivf"], default="flat",
-                    help="FAISS index type: flat (exact, ≤2M) or ivf (approx, 10M+). Default: flat")
+    ap.add_argument(
+        "--model",
+        choices=["bge", "mini"],
+        default="mini",
+        help="Embedding model: bge (768-d, accurate) or mini (384-d, fast). Default: mini",
+    )
+    ap.add_argument(
+        "--index",
+        choices=["flat", "ivf"],
+        default="flat",
+        help="FAISS index type: flat (exact, ≤2M) or ivf (approx, 10M+). Default: flat",
+    )
     ap.add_argument("--batch-size", type=int, default=64)
-    ap.add_argument("--limit", type=int, default=None,
-                    help="Only embed the first N candidates (for testing)")
-    ap.add_argument("--hybrid", action="store_true",
-                    help="Also build a BM25 sparse index alongside FAISS for hybrid retrieval.")
+    ap.add_argument(
+        "--limit", type=int, default=None, help="Only embed the first N candidates (for testing)"
+    )
+    ap.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Also build a BM25 sparse index alongside FAISS for hybrid retrieval.",
+    )
     args = ap.parse_args()
 
     if args.hybrid and not _HAS_BM25:
-        print("[precompute] --hybrid requires rank-bm25. Run: pip install rank-bm25",
-              file=sys.stderr)
+        print(
+            "[precompute] --hybrid requires rank-bm25. Run: pip install rank-bm25", file=sys.stderr
+        )
         sys.exit(2)
 
     fmt = detect_format(args.candidates)
@@ -154,12 +175,16 @@ def main():
     # ---- Embedding pass
     print(f"[precompute] loading model: {args.model}")
     emb = ResumeEmbedder(model_key=args.model)
-    print(f"[precompute] encoding {N:,} resumes → {emb.dim}-d vectors "
-          f"(batch={args.batch_size})...")
+    print(
+        f"[precompute] encoding {N:,} resumes → {emb.dim}-d vectors "
+        f"(batch={args.batch_size})..."
+    )
     t1 = time.time()
     vectors = emb.encode_batch(texts, batch_size=args.batch_size, show_progress=True)
-    print(f"[precompute] embeddings done in {time.time()-t1:.1f}s "
-          f"({N/(time.time()-t1):,.0f} candidates/sec)")
+    print(
+        f"[precompute] embeddings done in {time.time()-t1:.1f}s "
+        f"({N/(time.time()-t1):,.0f} candidates/sec)"
+    )
 
     # ---- Index build
     print(f"[precompute] building FAISS index ({args.index})...")
@@ -168,8 +193,10 @@ def main():
         index = FAISSIndex.build_flat(vectors, candidate_ids)
     else:
         index = FAISSIndex.build_ivf(vectors, candidate_ids)
-    print(f"[precompute] index built in {time.time()-t2:.1f}s "
-          f"({index.index_type}, nlist={index.nlist})")
+    print(
+        f"[precompute] index built in {time.time()-t2:.1f}s "
+        f"({index.index_type}, nlist={index.nlist})"
+    )
 
     # ---- (Optional) BM25 sparse index for hybrid retrieval
     if args.hybrid:
@@ -177,16 +204,20 @@ def main():
         t_bm25 = time.time()
         bm25 = BM25Index.build(candidates_all)
         bm25.save(args.output)
-        print(f"[precompute] BM25 index built in {time.time()-t_bm25:.1f}s "
-              f"(avg doc len={bm25.avg_doc_len:.1f} tokens)")
+        print(
+            f"[precompute] BM25 index built in {time.time()-t_bm25:.1f}s "
+            f"(avg doc len={bm25.avg_doc_len:.1f} tokens)"
+        )
 
     # ---- Persist
     print(f"[precompute] saving to {args.output}/")
     index.save(args.output)
     print(f"[precompute] DONE. Total time: {time.time()-t0:.1f}s")
     hybrid_hint = " --hybrid" if args.hybrid else ""
-    print(f"[precompute] Search is now ready: "
-          f"python search.py --jd <file> --index {args.output} --top 100{hybrid_hint}")
+    print(
+        f"[precompute] Search is now ready: "
+        f"python search.py --jd <file> --index {args.output} --top 100{hybrid_hint}"
+    )
 
 
 if __name__ == "__main__":

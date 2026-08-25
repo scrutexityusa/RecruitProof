@@ -16,10 +16,11 @@ Usage:
     emb = ResumeEmbedder(model_name="BAAI/bge-base-en-v1.5")
     vectors = emb.encode_batch(["resume text...", "another resume..."])
 """
+
 from __future__ import annotations
 
 import os
-from typing import Iterable, List, Optional
+from typing import Iterable, List
 
 import numpy as np
 
@@ -36,7 +37,7 @@ MODEL_REGISTRY = {
     "bge": {
         "hf_name": "BAAI/bge-base-en-v1.5",
         "dim": 768,
-        "normalize": True,            # BGE → use IndexFlatIP (inner product on normalized = cosine)
+        "normalize": True,  # BGE → use IndexFlatIP (inner product on normalized = cosine)
         "query_instruction": _BGE_QUERY_INSTRUCTION,
     },
     "mini": {
@@ -58,8 +59,7 @@ class ResumeEmbedder:
     def __init__(self, model_key: str = "bge"):
         if model_key not in MODEL_REGISTRY:
             raise ValueError(
-                f"Unknown model_key={model_key!r}. "
-                f"Choose one of: {list(MODEL_REGISTRY)}"
+                f"Unknown model_key={model_key!r}. " f"Choose one of: {list(MODEL_REGISTRY)}"
             )
         self.model_key = model_key
         self.cfg = MODEL_REGISTRY[model_key]
@@ -73,8 +73,7 @@ class ResumeEmbedder:
             from sentence_transformers import SentenceTransformer
         except ImportError as e:  # pragma: no cover
             raise RuntimeError(
-                "sentence-transformers is not installed. "
-                "Run: pip install -r requirements.txt"
+                "sentence-transformers is not installed. " "Run: pip install -r requirements.txt"
             ) from e
         # local_files_only=False allows first-time download (~440MB for BGE).
         self._model = SentenceTransformer(
@@ -102,6 +101,7 @@ class ResumeEmbedder:
         # Only show the tqdm bar when stderr is a TTY — keeps logs clean in
         # CI / piped runs.
         import sys as _sys
+
         progress = show_progress and _sys.stderr.isatty()
 
         vecs = self._model.encode(

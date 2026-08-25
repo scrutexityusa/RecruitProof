@@ -15,6 +15,7 @@ Both indices store L2-normalized vectors, so inner product = cosine sim in
 [−1, 1]. We rescale to [0, 1] for the semantic-score component of the
 multi-signal ranker.
 """
+
 from __future__ import annotations
 
 import json
@@ -37,9 +38,9 @@ class FAISSIndex:
     index: faiss.Index
     candidate_ids: List[str] = field(default_factory=list)
     dim: int = 0
-    index_type: str = "flat"     # "flat" | "ivf"
-    nlist: int = 0               # only meaningful for IVF
-    nprobe: int = 8              # only meaningful for IVF (search-time knob)
+    index_type: str = "flat"  # "flat" | "ivf"
+    nlist: int = 0  # only meaningful for IVF
+    nprobe: int = 8  # only meaningful for IVF (search-time knob)
 
     # ------------------------------------------------------------------ build
 

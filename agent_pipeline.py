@@ -18,6 +18,7 @@ DeepEval and Explain agents. Otherwise, if a local Ollama server is running
 (http://localhost:11434), uses that. Otherwise, falls back to rule-based
 reasoning — the pipeline still produces explainable ranked output.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -44,26 +45,43 @@ Examples:
   OPENAI_API_KEY=sk-... python agent_pipeline.py --jd jd.txt --top 10
         """.strip(),
     )
-    ap.add_argument("--jd", required=True,
-                    help="Job description text OR path to a .txt file.")
-    ap.add_argument("--index", default="output",
-                    help="Directory containing the pre-built FAISS index. Default: output/")
-    ap.add_argument("--candidates", default=None,
-                    help="Path to candidates.jsonl/.csv (for metadata lookup).")
-    ap.add_argument("--top", type=int, default=10,
-                    help="Number of finalists to return. Default: 10")
-    ap.add_argument("--model", choices=["bge", "mini"], default="mini",
-                    help="Embedding model used at precompute time. MUST match. Default: mini")
-    ap.add_argument("--hybrid", action="store_true",
-                    help="Use hybrid retrieval (FAISS dense + BM25 sparse via RRF).")
-    ap.add_argument("--no-ollama", action="store_true",
-                    help="Don't try to use local Ollama even if it's running.")
-    ap.add_argument("--no-talking-points", action="store_true",
-                    help="Hide interview talking points in the output.")
-    ap.add_argument("--json", default=None,
-                    help="Write full pipeline result as JSON to this path.")
-    ap.add_argument("--no-color", action="store_true",
-                    help="Disable ANSI color even when stdout is a TTY.")
+    ap.add_argument("--jd", required=True, help="Job description text OR path to a .txt file.")
+    ap.add_argument(
+        "--index",
+        default="output",
+        help="Directory containing the pre-built FAISS index. Default: output/",
+    )
+    ap.add_argument(
+        "--candidates", default=None, help="Path to candidates.jsonl/.csv (for metadata lookup)."
+    )
+    ap.add_argument(
+        "--top", type=int, default=10, help="Number of finalists to return. Default: 10"
+    )
+    ap.add_argument(
+        "--model",
+        choices=["bge", "mini"],
+        default="mini",
+        help="Embedding model used at precompute time. MUST match. Default: mini",
+    )
+    ap.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Use hybrid retrieval (FAISS dense + BM25 sparse via RRF).",
+    )
+    ap.add_argument(
+        "--no-ollama",
+        action="store_true",
+        help="Don't try to use local Ollama even if it's running.",
+    )
+    ap.add_argument(
+        "--no-talking-points",
+        action="store_true",
+        help="Hide interview talking points in the output.",
+    )
+    ap.add_argument("--json", default=None, help="Write full pipeline result as JSON to this path.")
+    ap.add_argument(
+        "--no-color", action="store_true", help="Disable ANSI color even when stdout is a TTY."
+    )
     args = ap.parse_args()
 
     if args.no_color:
@@ -78,9 +96,12 @@ Examples:
 
     # Sanity-check the index
     if not os.path.exists(os.path.join(args.index, "candidates.faiss")):
-        print(f"[error] FAISS index not found at {args.index}/candidates.faiss\n"
-              f"        Run: python precompute.py --candidates data/candidates.jsonl "
-              f"--output {args.index}", file=sys.stderr)
+        print(
+            f"[error] FAISS index not found at {args.index}/candidates.faiss\n"
+            f"        Run: python precompute.py --candidates data/candidates.jsonl "
+            f"--output {args.index}",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
     # Reasoning client (OpenAI > Ollama > None)
@@ -88,8 +109,10 @@ Examples:
     if llm_bundle:
         print(f"[pipeline] using LLM backend: {llm_bundle['kind']}", file=sys.stderr)
     else:
-        print("[pipeline] no LLM backend available — using rule-based reasoning only.",
-              file=sys.stderr)
+        print(
+            "[pipeline] no LLM backend available — using rule-based reasoning only.",
+            file=sys.stderr,
+        )
 
     # Run the pipeline
     pipe = AgentPipeline(
@@ -108,21 +131,25 @@ Examples:
     # Optional JSON dump
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
-            json.dump({
-                "jd": {k: v for k, v in result.jd.items() if k != "raw_text"},
-                "timing_ms": result.timing_ms,
-                "funnel": {
-                    "sourced": result.sourced_count,
-                    "screened": result.screened_count,
-                    "deep_eval": result.deep_eval_count,
-                    "final": len(result.final_results),
+            json.dump(
+                {
+                    "jd": {k: v for k, v in result.jd.items() if k != "raw_text"},
+                    "timing_ms": result.timing_ms,
+                    "funnel": {
+                        "sourced": result.sourced_count,
+                        "screened": result.screened_count,
+                        "deep_eval": result.deep_eval_count,
+                        "final": len(result.final_results),
+                    },
+                    "events": [
+                        {"agent": e.agent, "level": e.level, "message": e.message}
+                        for e in result.events
+                    ],
+                    "results": result.final_results,
                 },
-                "events": [
-                    {"agent": e.agent, "level": e.level, "message": e.message}
-                    for e in result.events
-                ],
-                "results": result.final_results,
-            }, f, indent=2)
+                f,
+                indent=2,
+            )
         print(f"[+] JSON pipeline result written to {args.json}", file=sys.stderr)
 
 

@@ -28,6 +28,7 @@ Local-first design (stolen from agentic-resume-screening):
 The pipeline is exposed as `AgentPipeline.run(jd_text, top_k)` and prints a
 beautiful per-agent event log so recruiters can watch the agents work.
 """
+
 from __future__ import annotations
 
 import json
@@ -35,34 +36,35 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from embedder import ResumeEmbedder
+from faiss_index import FAISSIndex
 from jd_parser import parse_jd
 from ranker import (
     CandidateScore,
     MultiSignalRanker,
-    WEIGHTS,
     generate_reasoning,
+    normalize_semantic_scores,
 )
-from embedder import ResumeEmbedder
-from faiss_index import FAISSIndex
 
 # Optional hybrid retrieval
 try:
     from hybrid_retrieval import BM25Index, HybridRetriever
+
     _HAS_HYBRID = True
 except ImportError:
     _HAS_HYBRID = False
 
 import ui
 
-
 # ----------------------------------------------------------------- event log
+
 
 @dataclass
 class AgentEvent:
-    agent: str          # "SourcingAgent" / "ScreenAgent" / etc.
-    level: str          # "info" / "success" / "warn" / "decision"
+    agent: str  # "SourcingAgent" / "ScreenAgent" / etc.
+    level: str  # "info" / "success" / "warn" / "decision"
     message: str
     payload: Optional[Dict] = None
     ts: float = field(default_factory=time.time)
@@ -81,6 +83,7 @@ class PipelineResult:
 
 # ----------------------------------------------------------------- LLM client
 
+
 class LocalLLMClient:
     """Thin wrapper around a local Ollama instance (if running).
 
@@ -98,9 +101,10 @@ class LocalLLMClient:
             return self._available
         try:
             import urllib.request
+
             req = urllib.request.Request(f"{self.base_url}/api/tags", method="GET")
             with urllib.request.urlopen(req, timeout=2.0) as resp:
-                self._available = (resp.status == 200)
+                self._available = resp.status == 200
         except Exception:
             self._available = False
         return self._available
@@ -110,12 +114,15 @@ class LocalLLMClient:
             return None
         try:
             import urllib.request
-            body = json.dumps({
-                "model": self.model,
-                "prompt": prompt,
-                "stream": False,
-                "options": {"num_predict": max_tokens, "temperature": 0.2},
-            }).encode("utf-8")
+
+            body = json.dumps(
+                {
+                    "model": self.model,
+                    "prompt": prompt,
+                    "stream": False,
+                    "options": {"num_predict": max_tokens, "temperature": 0.2},
+                }
+            ).encode("utf-8")
             req = urllib.request.Request(
                 f"{self.base_url}/api/generate",
                 data=body,
@@ -138,6 +145,7 @@ def get_reasoning_client(prefer_ollama: bool = True):
     if os.environ.get("OPENAI_API_KEY"):
         try:
             from openai import OpenAI
+
             return {"kind": "openai", "client": OpenAI(api_key=os.environ["OPENAI_API_KEY"])}
         except Exception:
             pass
@@ -173,6 +181,7 @@ def llm_reason(client_bundle, prompt: str, max_tokens: int = 200) -> Optional[st
 
 # ----------------------------------------------------------------- Agents
 
+
 class SourcingAgent:
     """Agent 1: Hybrid retrieval over the full candidate index.
 
@@ -187,20 +196,28 @@ class SourcingAgent:
         self.bm25_index = bm25_index
         self.embedder = embedder
 
-    def run(self, jd_text: str, fetch_k: int, use_hybrid: bool,
-            dense_weight: float = 1.0, sparse_weight: float = 1.0
-            ) -> Tuple[List[Tuple[str, float, Optional[int], int]], Dict]:
+    def run(
+        self,
+        jd_text: str,
+        fetch_k: int,
+        use_hybrid: bool,
+        dense_weight: float = 1.0,
+        sparse_weight: float = 1.0,
+    ) -> Tuple[List[Tuple[str, float, Optional[int], int]], Dict]:
         if use_hybrid and self.bm25_index is not None and self.embedder is not None:
             retriever = HybridRetriever(self.index, self.bm25_index, embedder=self.embedder)
             fused, debug = retriever.search(
-                query_text=jd_text, top_k=fetch_k,
-                dense_weight=dense_weight, sparse_weight=sparse_weight,
+                query_text=jd_text,
+                top_k=fetch_k,
+                dense_weight=dense_weight,
+                sparse_weight=sparse_weight,
             )
             # Recover dense sims for the fused set
             jd_vec = self.embedder.encode_one(jd_text, is_query=True)
             sims, idxs = self.index.search(jd_vec, top_k=fetch_k)
-            sim_by_id = {self.index.candidate_ids[i]: float(s)
-                         for s, i in zip(sims, idxs) if i >= 0}
+            sim_by_id = {
+                self.index.candidate_ids[i]: float(s) for s, i in zip(sims, idxs) if i >= 0
+            }
             out = []
             for cid, _rrf, fused_rank in fused:
                 out.append((cid, sim_by_id.get(cid, 0.0), None, fused_rank))
@@ -230,33 +247,37 @@ class ScreenAgent:
     """
 
     name = "ScreenAgent"
-    MIN_SKILL_OVERLAP = 1     # at least one required skill must fuzzy-match
+    MIN_SKILL_OVERLAP = 1  # at least one required skill must match
     MAX_SENIORITY_DELTA = 2
     MAX_STALE_DAYS = 365
 
     def __init__(self, jd: Dict):
         self.jd = jd
-        from ranker import detect_seniority, SENIORITY_BANDS, fuzzy_ratio
+        from seniority import SENIORITY_BANDS, detect_seniority
+
         self._detect = detect_seniority
         self._bands = SENIORITY_BANDS
-        self._fuzz = fuzzy_ratio
 
     def screen(self, candidate: Dict, semantic_sim: float) -> Tuple[bool, str]:
-        # 1) Skill overlap
-        req = [s.lower() for s in (self.jd.get("required_skills") or [])]
-        cand_skills = [s.lower() for s in (candidate.get("skills") or [])]
-        overlap = 0
-        for s in req:
-            if any(self._fuzz(s, cs) >= 0.75 for cs in cand_skills):
-                overlap += 1
+        # 1) Skill overlap — canonical match, same vocabulary the ranker uses
+        from skills import match_skills
+
+        req = list(self.jd.get("required_skills") or [])
+        matched, _missing = match_skills(req, candidate.get("skills") or [])
+        overlap = len(matched)
         if overlap < self.MIN_SKILL_OVERLAP and semantic_sim < 0.6:
             return False, f"only {overlap}/{len(req)} required skills + low semantic sim"
 
         # 2) Seniority band
-        jd_band = self._bands.get(self._detect(self.jd.get("title") or ""), 4)
+        jd_band = self._bands.get(
+            self.jd.get("seniority") or self._detect(self.jd.get("title") or ""), 4
+        )
         c_band = self._bands.get(self._detect(candidate.get("current_title") or ""), 4)
         if abs(jd_band - c_band) > self.MAX_SENIORITY_DELTA:
-            return False, f"seniority delta {abs(jd_band-c_band)} (too far from {self.jd.get('seniority')})"
+            return (
+                False,
+                f"seniority delta {abs(jd_band-c_band)} (too far from {self.jd.get('seniority')})",
+            )
 
         # 3) Recency
         days = candidate.get("last_active_days_ago")
@@ -281,8 +302,12 @@ class DeepEvalAgent:
         self.jd = jd
         self.llm = llm_client_bundle
 
-    def evaluate(self, candidate: Dict, semantic_sim: float) -> CandidateScore:
-        cs = self.ranker.score(candidate, semantic_sim)
+    def evaluate(
+        self, candidate: Dict, semantic_sim: float, semantic_prenormalized: bool = False
+    ) -> CandidateScore:
+        cs = self.ranker.score(
+            candidate, semantic_sim, semantic_prenormalized=semantic_prenormalized
+        )
         # Optional LLM judgment — folded into the rationale if available
         if self.llm is not None and cs.score_10 >= 6.0:
             prompt = (
@@ -320,7 +345,9 @@ class ExplainAgent:
     def explain(self, cs: CandidateScore, candidate: Dict) -> Tuple[str, List[str]]:
         # Reasoning
         reasoning = generate_reasoning(
-            cs, candidate, self.jd,
+            cs,
+            candidate,
+            self.jd,
             use_llm=(self.llm is not None and self.llm["kind"] == "openai"),
             llm_client=self.llm["client"] if self.llm and self.llm["kind"] == "openai" else None,
         )
@@ -367,6 +394,7 @@ class ExplainAgent:
                 try:
                     # Try to parse JSON array from the response
                     import re
+
                     m = re.search(r"\[.*\]", llm_out, re.DOTALL)
                     if m:
                         extra = json.loads(m.group(0))
@@ -379,6 +407,7 @@ class ExplainAgent:
 
 # ----------------------------------------------------------------- Pipeline
 
+
 class AgentPipeline:
     """Orchestrates the 4-agent screening pipeline.
 
@@ -389,9 +418,15 @@ class AgentPipeline:
         print(result.final_results)
     """
 
-    def __init__(self, index_dir: str, candidates_path: Optional[str],
-                 model_key: str = "mini", use_hybrid: bool = True,
-                 llm_client_bundle=None, verbose: bool = True):
+    def __init__(
+        self,
+        index_dir: str,
+        candidates_path: Optional[str],
+        model_key: str = "mini",
+        use_hybrid: bool = True,
+        llm_client_bundle=None,
+        verbose: bool = True,
+    ):
         self.index_dir = index_dir
         self.candidates_path = candidates_path
         self.model_key = model_key
@@ -413,8 +448,10 @@ class AgentPipeline:
                 self._bm25 = BM25Index.load(self.index_dir)
             else:
                 if self.verbose:
-                    print("[pipeline] --hybrid requested but no BM25 index; falling back to dense.",
-                          file=sys.stderr)
+                    print(
+                        "[pipeline] --hybrid requested but no BM25 index; falling back to dense.",
+                        file=sys.stderr,
+                    )
                 self.use_hybrid = False
         if self._embedder is None:
             self._embedder = ResumeEmbedder(model_key=self.model_key)
@@ -424,8 +461,10 @@ class AgentPipeline:
         events.append(ev)
         if self.verbose:
             color = {
-                "info": ui._C.GRAY, "success": ui._C.BRIGHT_GREEN,
-                "warn": ui._C.YELLOW, "decision": ui._C.CYAN,
+                "info": ui._C.GRAY,
+                "success": ui._C.BRIGHT_GREEN,
+                "warn": ui._C.YELLOW,
+                "decision": ui._C.CYAN,
             }.get(level, ui._C.GRAY)
             print(f"  {ui.c(f'[{agent}]', color, ui._C.BOLD)} {msg}", file=sys.stderr)
 
@@ -434,6 +473,7 @@ class AgentPipeline:
         if not self.candidates_path or not os.path.exists(self.candidates_path):
             return {}
         from precompute import detect_format, iter_csv, iter_jsonl
+
         fmt = detect_format(self.candidates_path)
         it = iter_csv(self.candidates_path) if fmt == "csv" else iter_jsonl(self.candidates_path)
         needed = set(ids)
@@ -446,8 +486,7 @@ class AgentPipeline:
                     break
         return out
 
-    def run(self, jd_text: str, top_k: int = 10,
-            fetch_k: Optional[int] = None) -> PipelineResult:
+    def run(self, jd_text: str, top_k: int = 10, fetch_k: Optional[int] = None) -> PipelineResult:
         self._ensure_loaded()
         events: List[AgentEvent] = []
         timing: Dict[str, float] = {}
@@ -457,21 +496,30 @@ class AgentPipeline:
         t = time.time()
         jd = parse_jd(jd_text)
         timing["parse_ms"] = (time.time() - t) * 1000
-        self._emit(events, "JDParser", "info",
-                   f"Parsed JD: title={jd['title']!r}, seniority={jd['seniority']}, "
-                   f"{len(jd.get('required_skills') or [])} required skills")
+        self._emit(
+            events,
+            "JDParser",
+            "info",
+            f"Parsed JD: title={jd['title']!r}, seniority={jd['seniority']}, "
+            f"{len(jd.get('required_skills') or [])} required skills",
+        )
 
         # ---- Agent 1: Sourcing
-        self._emit(events, "SourcingAgent", "info",
-                   f"Retrieving candidates (hybrid={self.use_hybrid})...")
+        self._emit(
+            events, "SourcingAgent", "info", f"Retrieving candidates (hybrid={self.use_hybrid})..."
+        )
         t = time.time()
         if fetch_k is None:
             fetch_k = min(top_k * 5, len(self._index.candidate_ids))
         sourcing = SourcingAgent(self._index, self._bm25, self._embedder)
         sourced, src_debug = sourcing.run(jd_text, fetch_k=fetch_k, use_hybrid=self.use_hybrid)
         timing["sourcing_ms"] = (time.time() - t) * 1000
-        self._emit(events, "SourcingAgent", "success",
-                   f"Retrieved {len(sourced)} candidates in {timing['sourcing_ms']:.0f}ms")
+        self._emit(
+            events,
+            "SourcingAgent",
+            "success",
+            f"Retrieved {len(sourced)} candidates in {timing['sourcing_ms']:.0f}ms",
+        )
 
         # ---- Load candidate metadata
         sourced_ids = [s[0] for s in sourced]
@@ -484,70 +532,98 @@ class AgentPipeline:
         survivors = []
         rejected = 0
         for cid, sim, _, _ in sourced:
-            cand = lookup.get(cid, {"id": cid, "name": cid, "skills": [],
-                                    "current_title": "", "years_experience": 0})
+            cand = lookup.get(
+                cid,
+                {"id": cid, "name": cid, "skills": [], "current_title": "", "years_experience": 0},
+            )
             ok, reason = screener.screen(cand, sim)
             if ok:
                 survivors.append((cid, sim, cand))
             else:
                 rejected += 1
         timing["screen_ms"] = (time.time() - t) * 1000
-        self._emit(events, "ScreenAgent", "decision",
-                   f"{len(survivors)} survived, {rejected} rejected "
-                   f"({timing['screen_ms']:.0f}ms)")
+        self._emit(
+            events,
+            "ScreenAgent",
+            "decision",
+            f"{len(survivors)} survived, {rejected} rejected " f"({timing['screen_ms']:.0f}ms)",
+        )
 
         # ---- Agent 3: DeepEval
-        self._emit(events, "DeepEvalAgent", "info",
-                   f"Stage-2 deep evaluation on {len(survivors)} survivors..."
-                   + (f" [LLM: {self.llm['kind']}]" if self.llm else " [rule-based]"))
+        self._emit(
+            events,
+            "DeepEvalAgent",
+            "info",
+            f"Stage-2 deep evaluation on {len(survivors)} survivors..."
+            + (f" [LLM: {self.llm['kind']}]" if self.llm else " [rule-based]"),
+        )
         t = time.time()
         evaluator = DeepEvalAgent(jd, llm_client_bundle=self.llm)
         scored: List[CandidateScore] = []
-        for cid, sim, cand in survivors:
-            cs = evaluator.evaluate(cand, sim)
+        # Normalize across the survivor set so the semantic signal spans its
+        # full range rather than being compressed into the top of the scale.
+        norm_sims = normalize_semantic_scores([float(sim) for _, sim, _ in survivors])
+        for (cid, sim, cand), norm_sim in zip(survivors, norm_sims):
+            cs = evaluator.evaluate(cand, norm_sim, semantic_prenormalized=True)
             scored.append(cs)
         scored.sort(key=lambda c: (-c.score_10, -c.semantic))
         for i, cs in enumerate(scored):
             cs.rank = i + 1
         top_n = scored[:top_k]
         timing["deep_eval_ms"] = (time.time() - t) * 1000
-        self._emit(events, "DeepEvalAgent", "success",
-                   f"Top {len(top_n)} selected in {timing['deep_eval_ms']:.0f}ms")
+        self._emit(
+            events,
+            "DeepEvalAgent",
+            "success",
+            f"Top {len(top_n)} selected in {timing['deep_eval_ms']:.0f}ms",
+        )
 
         # ---- Agent 4: Explain
-        self._emit(events, "ExplainAgent", "info", "Generating explanations + interview questions...")
+        self._emit(
+            events, "ExplainAgent", "info", "Generating explanations + interview questions..."
+        )
         t = time.time()
         explainer = ExplainAgent(jd, llm_client_bundle=self.llm)
         final_results = []
         for cs in top_n:
             cand = lookup.get(cs.candidate_id, {"id": cs.candidate_id, "name": cs.candidate_id})
             reasoning, talking_points = explainer.explain(cs, cand)
-            final_results.append({
-                "rank": cs.rank,
-                "candidate_id": cs.candidate_id,
-                "name": cand.get("name", cs.candidate_id),
-                "current_title": cand.get("current_title", ""),
-                "current_company": cand.get("current_company", ""),
-                "years_experience": cand.get("years_experience"),
-                "location": cand.get("location", ""),
-                "score_10": cs.score_10,
-                "score_bar": ui.score_bar(cs.score_10),
-                "signals": cs.signals,
-                "matched_skills": cs.matched_skills,
-                "missing_skills": cs.missing_skills,
-                "reasoning": reasoning,
-                "interview_talking_points": talking_points,
-                "llm_judgment": cs.score_rationale if self.llm is not None else None,
-            })
+            final_results.append(
+                {
+                    "rank": cs.rank,
+                    "candidate_id": cs.candidate_id,
+                    "name": cand.get("name", cs.candidate_id),
+                    "current_title": cand.get("current_title", ""),
+                    "current_company": cand.get("current_company", ""),
+                    "years_experience": cand.get("years_experience"),
+                    "location": cand.get("location", ""),
+                    "score_10": cs.score_10,
+                    "score_bar": ui.score_bar(cs.score_10),
+                    "signals": cs.signals,
+                    "matched_skills": cs.matched_skills,
+                    "missing_skills": cs.missing_skills,
+                    "reasoning": reasoning,
+                    "interview_talking_points": talking_points,
+                    "llm_judgment": cs.score_rationale if self.llm is not None else None,
+                }
+            )
         timing["explain_ms"] = (time.time() - t) * 1000
-        self._emit(events, "ExplainAgent", "success",
-                   f"Generated {len(final_results)} explanations in {timing['explain_ms']:.0f}ms")
+        self._emit(
+            events,
+            "ExplainAgent",
+            "success",
+            f"Generated {len(final_results)} explanations in {timing['explain_ms']:.0f}ms",
+        )
 
         timing["total_ms"] = (time.time() - t_total) * 1000
-        self._emit(events, "Pipeline", "success",
-                   f"Pipeline complete in {timing['total_ms']:.0f}ms — "
-                   f"sourced={len(sourced)} → screened={len(survivors)} → "
-                   f"deep_eval={len(scored)} → top={len(final_results)}")
+        self._emit(
+            events,
+            "Pipeline",
+            "success",
+            f"Pipeline complete in {timing['total_ms']:.0f}ms — "
+            f"sourced={len(sourced)} → screened={len(survivors)} → "
+            f"deep_eval={len(scored)} → top={len(final_results)}",
+        )
 
         return PipelineResult(
             jd=jd,
@@ -566,9 +642,12 @@ def render_pipeline_result(result: PipelineResult, show_talking_points: bool = T
 
     # Banner
     out.append(ui.c("╔" + "═" * 78, ui._C.MAGENTA, ui._C.BOLD))
-    out.append(ui.c("║", ui._C.MAGENTA, ui._C.BOLD)
-              + ui.c("  RecruitProof — Agentic Screening Pipeline (4-Agent)", ui._C.BOLD)
-              + " " * 22 + ui.c("║", ui._C.MAGENTA, ui._C.BOLD))
+    out.append(
+        ui.c("║", ui._C.MAGENTA, ui._C.BOLD)
+        + ui.c("  RecruitProof — Agentic Screening Pipeline (4-Agent)", ui._C.BOLD)
+        + " " * 22
+        + ui.c("║", ui._C.MAGENTA, ui._C.BOLD)
+    )
     out.append(ui.c("╚" + "═" * 78, ui._C.MAGENTA, ui._C.BOLD))
     out.append("")
 
@@ -581,8 +660,10 @@ def render_pipeline_result(result: PipelineResult, show_talking_points: bool = T
     out.append(ui.c("  " + "─" * 76, ui._C.DIM))
     for ev in result.events:
         color = {
-            "info": ui._C.GRAY, "success": ui._C.BRIGHT_GREEN,
-            "warn": ui._C.YELLOW, "decision": ui._C.CYAN,
+            "info": ui._C.GRAY,
+            "success": ui._C.BRIGHT_GREEN,
+            "warn": ui._C.YELLOW,
+            "decision": ui._C.CYAN,
         }.get(ev.level, ui._C.GRAY)
         glyph = {"info": "→", "success": "✓", "warn": "!", "decision": "◆"}.get(ev.level, "·")
         out.append(f"  {ui.c(glyph, color)} {ui.c(ev.agent, ui._C.BOLD):<16} {ev.message}")
@@ -591,9 +672,11 @@ def render_pipeline_result(result: PipelineResult, show_talking_points: bool = T
     # Funnel summary
     out.append(ui.c("  Funnel", ui._C.BOLD))
     out.append(ui.c("  " + "─" * 76, ui._C.DIM))
-    out.append(f"  Sourced → Screened → DeepEval → Final")
-    out.append(f"  {result.sourced_count:>7} → {result.screened_count:>7} → "
-               f"{result.deep_eval_count:>7} → {len(result.final_results):>5}")
+    out.append("  Sourced → Screened → DeepEval → Final")
+    out.append(
+        f"  {result.sourced_count:>7} → {result.screened_count:>7} → "
+        f"{result.deep_eval_count:>7} → {len(result.final_results):>5}"
+    )
     out.append("")
 
     # Timing
@@ -608,7 +691,12 @@ def render_pipeline_result(result: PipelineResult, show_talking_points: bool = T
     out.append("")
 
     # Result cards
-    out.append(ui.c(f"  Top {len(result.final_results)} Finalists (with interview talking points)", ui._C.BOLD))
+    out.append(
+        ui.c(
+            f"  Top {len(result.final_results)} Finalists (with interview talking points)",
+            ui._C.BOLD,
+        )
+    )
     out.append(ui.c("  " + "─" * 76, ui._C.DIM))
     out.append("")
     for i, r in enumerate(result.final_results):
@@ -618,19 +706,28 @@ def render_pipeline_result(result: PipelineResult, show_talking_points: bool = T
             for tp in r.get("interview_talking_points", []):
                 out.append("         " + ui.c("• ", ui._C.BRIGHT_CYAN) + ui.c(tp, ui._C.DIM))
         if r.get("llm_judgment") and verbose:
-            out.append("         " + ui.c("LLM: ", ui._C.YELLOW) + ui.c(r["llm_judgment"], ui._C.DIM))
+            out.append(
+                "         " + ui.c("LLM: ", ui._C.YELLOW) + ui.c(r["llm_judgment"], ui._C.DIM)
+            )
         out.append("")
 
     # Footer
     out.append(ui.c("  " + "═" * 76, ui._C.MAGENTA))
     if result.final_results:
         top1 = result.final_results[0]
-        out.append("  " + ui.c("TOP FINALIST  ", ui._C.BOLD, ui._C.BRIGHT_GREEN)
-                  + ui.c(top1["name"], ui._C.BOLD) + "  "
-                  + ui.c(f"{top1['score_10']}/10", ui.score_color(top1["score_10"]), ui._C.BOLD))
+        out.append(
+            "  "
+            + ui.c("TOP FINALIST  ", ui._C.BOLD, ui._C.BRIGHT_GREEN)
+            + ui.c(top1["name"], ui._C.BOLD)
+            + "  "
+            + ui.c(f"{top1['score_10']}/10", ui.score_color(top1["score_10"]), ui._C.BOLD)
+        )
         if top1.get("missing_skills"):
-            out.append("  " + ui.c("WHY NOT 10/10:  ", ui._C.YELLOW)
-                      + ui.c(f"missing {', '.join(top1['missing_skills'])}", ui._C.RED))
+            out.append(
+                "  "
+                + ui.c("WHY NOT 10/10:  ", ui._C.YELLOW)
+                + ui.c(f"missing {', '.join(top1['missing_skills'])}", ui._C.RED)
+            )
         out.append("  " + ui.c("REASONING:       ", ui._C.GRAY) + top1["reasoning"])
     out.append(ui.c("  " + "═" * 76, ui._C.MAGENTA))
     out.append("")

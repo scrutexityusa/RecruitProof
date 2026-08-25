@@ -23,12 +23,12 @@ Output files (in --output dir):
     duplicates.csv       — original_file, duplicate_of, dedup_method
     ingest_report.json   — summary stats (files received, parsed, failed, etc.)
 """
+
 from __future__ import annotations
 
 import argparse
 import csv
 import hashlib
-import io
 import json
 import os
 import re
@@ -38,10 +38,12 @@ import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from skills import extract_skills
 
 # ---------------------------------------------------------------------------
 # Text extractors
 # ---------------------------------------------------------------------------
+
 
 def _extract_pdf(path: str) -> Tuple[str, float]:
     """Extract text from a PDF. Returns (text, confidence)."""
@@ -69,6 +71,7 @@ def _extract_docx(path: str) -> Tuple[str, float]:
     """Extract text from a DOCX. Returns (text, confidence)."""
     try:
         import docx
+
         doc = docx.Document(path)
         text = "\n".join(p.text for p in doc.paragraphs if p.text).strip()
         if not text:
@@ -116,13 +119,13 @@ def _extract_html(path: str) -> Tuple[str, float]:
 
 
 EXTRACTORS = {
-    ".pdf":  _extract_pdf,
+    ".pdf": _extract_pdf,
     ".docx": _extract_docx,
-    ".doc":  _extract_docx,  # python-docx can read some legacy .doc
-    ".txt":  _extract_txt,
-    ".rtf":  _extract_rtf,
+    ".doc": _extract_docx,  # python-docx can read some legacy .doc
+    ".txt": _extract_txt,
+    ".rtf": _extract_rtf,
     ".html": _extract_html,
-    ".htm":  _extract_html,
+    ".htm": _extract_html,
 }
 
 
@@ -132,19 +135,10 @@ EXTRACTORS = {
 
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 _PHONE_RE = re.compile(r"(\+?\d{1,2}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3,4}[\s.-]?\d{4}")
-# Skills gazetteer — same as jd_parser
-_SKILL_GAZETTEER = [
-    "python", "go", "rust", "java", "kotlin", "swift", "typescript", "javascript",
-    "react", "react native", "next.js", "vue", "angular", "svelte", "tailwind css",
-    "node.js", "express", "django", "flask", "fastapi", "spring", "rails",
-    "pytorch", "tensorflow", "keras", "scikit-learn", "pandas", "numpy", "spark",
-    "airflow", "dbt", "llms", "rag", "machine learning", "deep learning",
-    "nlp", "computer vision", "mlops", "vector databases",
-    "aws", "gcp", "azure", "kubernetes", "docker", "terraform", "ansible",
-    "linux", "nginx", "prometheus", "grafana", "elasticsearch", "kafka",
-    "redis", "postgresql", "mysql", "mongodb", "cassandra", "clickhouse",
-    "microservices", "distributed systems", "ci/cd", "gitops", "argocd",
-]
+# Skills come from the shared canonical vocabulary in skills.py. This module
+# used to carry its own copy of the gazetteer — annotated "same as jd_parser"
+# while actually differing from it, and matching with a trailing \b that made
+# c++ and c# undetectable.
 _NAME_LINE_RE = re.compile(r"^([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+){1,3})\s*$", re.MULTILINE)
 
 
@@ -152,15 +146,15 @@ def extract_metadata(text: str, filename: str) -> Dict:
     """Extract structured metadata from raw resume text."""
     emails = _EMAIL_RE.findall(text)
     phones = _PHONE_RE.findall(text)
-    # Skills
-    text_lower = text.lower()
-    skills = []
-    for s in _SKILL_GAZETTEER:
-        if re.search(r"\b" + re.escape(s) + r"\b", text_lower):
-            skills.append(s)
+    # Skills — canonical names, so a resume and a JD agree on spelling
+    skills = extract_skills(text)
     # Name: try the first non-empty line, or filename
     name_match = _NAME_LINE_RE.search(text)
-    name = name_match.group(1) if name_match else Path(filename).stem.replace("_", " ").replace("-", " ").title()
+    name = (
+        name_match.group(1)
+        if name_match
+        else Path(filename).stem.replace("_", " ").replace("-", " ").title()
+    )
     # Email → likely name
     if emails and not name_match:
         local = emails[0].split("@")[0]
@@ -178,6 +172,7 @@ def extract_metadata(text: str, filename: str) -> Dict:
 # ---------------------------------------------------------------------------
 # Deduplication
 # ---------------------------------------------------------------------------
+
 
 def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -201,6 +196,7 @@ def dedup_key(meta: Dict) -> str:
 # ---------------------------------------------------------------------------
 # Main ingestion
 # ---------------------------------------------------------------------------
+
 
 def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
     """Run the full ingestion pipeline. Returns a stats dict."""
@@ -229,7 +225,7 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
     failed: List[Dict] = []
     duplicates: List[Dict] = []
     seen_content_hashes: Dict[str, str] = {}  # hash → first-seen candidate_id
-    seen_dedup_keys: Dict[str, str] = {}      # key → first-seen candidate_id
+    seen_dedup_keys: Dict[str, str] = {}  # key → first-seen candidate_id
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         member_paths = [m for m in zf.namelist() if not m.endswith("/")]
@@ -243,7 +239,9 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
             if ext not in EXTRACTORS:
                 failed.append({"file": member, "reason": f"unsupported extension: {ext}"})
                 stats["files_failed"] += 1
-                stats["failed_breakdown"][f"unsupported_{ext or 'no_ext'}"] = stats["failed_breakdown"].get(f"unsupported_{ext or 'no_ext'}", 0) + 1
+                stats["failed_breakdown"][f"unsupported_{ext or 'no_ext'}"] = (
+                    stats["failed_breakdown"].get(f"unsupported_{ext or 'no_ext'}", 0) + 1
+                )
                 continue
 
             # Read the file content from the zip
@@ -253,13 +251,16 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
                 # Write to a temp file so the extractor can open it by path.
                 # Use tempfile for safe cleanup on exception (fixes disk leak bug).
                 import tempfile
+
                 tmp_fd, tmp_path = tempfile.mkstemp(suffix=ext, prefix="rp_ingest_")
                 with os.fdopen(tmp_fd, "wb") as tf:
                     tf.write(content)
             except Exception as e:
                 failed.append({"file": member, "reason": f"read failed: {e}"})
                 stats["files_failed"] += 1
-                stats["failed_breakdown"]["read_failed"] = stats["failed_breakdown"].get("read_failed", 0) + 1
+                stats["failed_breakdown"]["read_failed"] = (
+                    stats["failed_breakdown"].get("read_failed", 0) + 1
+                )
                 continue
 
             # Extract text — always clean up the temp file (try/finally fixes disk leak)
@@ -287,7 +288,13 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
             # Dedup: content hash first (catches re-uploads of same file)
             chash = content_hash(text)
             if chash in seen_content_hashes:
-                duplicates.append({"file": member, "duplicate_of": seen_content_hashes[chash], "method": "content_hash"})
+                duplicates.append(
+                    {
+                        "file": member,
+                        "duplicate_of": seen_content_hashes[chash],
+                        "method": "content_hash",
+                    }
+                )
                 stats["duplicates_detected"] += 1
                 continue
 
@@ -300,13 +307,25 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
             # extraction and the structured fields the ranker needs.
             try:
                 from resume_enricher import enrich_candidate
+
                 enriched = enrich_candidate(text)
             except Exception as enrich_err:
-                # If enrichment fails, fall back to empty fields (don't kill the ingest)
+                # If enrichment fails, fall back to empty fields (don't kill the
+                # ingest) — but say so, rather than silently degrading every
+                # candidate's structured fields with no trace in the logs.
+                print(
+                    f"[ingest] WARN: enrichment failed for {member}: {enrich_err}",
+                    file=sys.stderr,
+                )
                 enriched = {
-                    "current_title": "", "current_company": "", "years_experience": None,
-                    "location": "", "current_tenure_years": None, "title_progressed": False,
-                    "previous_companies": [], "extraction_confidence": 0.0,
+                    "current_title": "",
+                    "current_company": "",
+                    "years_experience": None,
+                    "location": "",
+                    "current_tenure_years": None,
+                    "title_progressed": False,
+                    "previous_companies": [],
+                    "extraction_confidence": 0.0,
                 }
                 # Log but continue
                 pass
@@ -314,7 +333,13 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
             # Dedup: email + name + phone
             dkey = dedup_key(meta)
             if dkey and dkey in seen_dedup_keys:
-                duplicates.append({"file": member, "duplicate_of": seen_dedup_keys[dkey], "method": "metadata_key"})
+                duplicates.append(
+                    {
+                        "file": member,
+                        "duplicate_of": seen_dedup_keys[dkey],
+                        "method": "metadata_key",
+                    }
+                )
                 stats["duplicates_detected"] += 1
                 continue
 
@@ -338,7 +363,9 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
                 "source_file": member,
                 "source_hash": chash,
                 "extraction_method": ext.lstrip("."),
-                "extraction_confidence": max(meta["extraction_confidence"], enriched["extraction_confidence"]),
+                "extraction_confidence": max(
+                    meta["extraction_confidence"], enriched["extraction_confidence"]
+                ),
                 "enrichment_confidence": enriched["extraction_confidence"],
                 "ingested_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
@@ -351,9 +378,11 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
             if (stats["files_parsed"]) % 1000 == 0:
                 elapsed = time.time() - t0
                 rate = stats["files_parsed"] / elapsed if elapsed > 0 else 0
-                print(f"[ingest] {stats['files_parsed']:,} parsed ({rate:.0f}/sec), "
-                      f"{stats['files_failed']:,} failed, {stats['duplicates_detected']:,} dupes",
-                      file=sys.stderr)
+                print(
+                    f"[ingest] {stats['files_parsed']:,} parsed ({rate:.0f}/sec), "
+                    f"{stats['files_failed']:,} failed, {stats['duplicates_detected']:,} dupes",
+                    file=sys.stderr,
+                )
 
     # 2) Write candidates.jsonl
     jsonl_path = output / "candidates.jsonl"
@@ -387,7 +416,9 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
     stats["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     stats["elapsed_seconds"] = round(elapsed, 2)
     stats["throughput_per_sec"] = round(stats["files_parsed"] / elapsed, 1) if elapsed > 0 else 0.0
-    stats["extraction_rate"] = round(stats["files_parsed"] / max(1, stats["files_parsed"] + stats["files_failed"]) * 100, 2)
+    stats["extraction_rate"] = round(
+        stats["files_parsed"] / max(1, stats["files_parsed"] + stats["files_failed"]) * 100, 2
+    )
     stats["output_dir"] = str(output)
     report_path = output / "ingest_report.json"
     with open(report_path, "w") as f:
@@ -396,7 +427,10 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
 
     print(f"\n[ingest] DONE in {elapsed:.1f}s", file=sys.stderr)
     print(f"  Files received:     {stats['files_received']:,}", file=sys.stderr)
-    print(f"  Files parsed:       {stats['files_parsed']:,} ({stats['extraction_rate']}%)", file=sys.stderr)
+    print(
+        f"  Files parsed:       {stats['files_parsed']:,} ({stats['extraction_rate']}%)",
+        file=sys.stderr,
+    )
     print(f"  Files failed:       {stats['files_failed']:,}", file=sys.stderr)
     print(f"  Duplicates:         {stats['duplicates_detected']:,}", file=sys.stderr)
     print(f"  Throughput:         {stats['throughput_per_sec']} files/sec", file=sys.stderr)
@@ -406,8 +440,14 @@ def ingest(zip_path: str, output_dir: str, limit: Optional[int] = None) -> Dict:
 def main():
     ap = argparse.ArgumentParser(description="RecruitProof — Encore resume ingestion pipeline")
     ap.add_argument("--input", required=True, help="Path to the zipped Encore export (.zip)")
-    ap.add_argument("--output", default="runs/proof_run_001/", help="Output directory for candidates.jsonl + reports")
-    ap.add_argument("--limit", type=int, default=None, help="Only process the first N files (for testing)")
+    ap.add_argument(
+        "--output",
+        default="runs/proof_run_001/",
+        help="Output directory for candidates.jsonl + reports",
+    )
+    ap.add_argument(
+        "--limit", type=int, default=None, help="Only process the first N files (for testing)"
+    )
     args = ap.parse_args()
     stats = ingest(args.input, args.output, limit=args.limit)
     # Exit code: 0 if extraction rate ≥ 90%, else 1

@@ -5,13 +5,15 @@ tests/test_hybrid_retrieval.py — Unit tests for BM25 + RRF fusion
 Tests the tokenizer, BM25Index, and Reciprocal Rank Fusion logic without
 requiring the FAISS index to be loaded (keeps the test fast).
 """
-import pytest
-from hybrid_retrieval import tokenize, BM25Index, reciprocal_rank_fusion
 
+import pytest
+
+from hybrid_retrieval import BM25Index, reciprocal_rank_fusion, tokenize
 
 # ---------------------------------------------------------------------------
 # Tokenizer
 # ---------------------------------------------------------------------------
+
 
 def test_tokenize_basic():
     assert "python" in tokenize("Python developer with AWS experience")
@@ -47,15 +49,31 @@ def test_tokenize_case_insensitive():
 # BM25Index
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture
 def sample_candidates():
     return [
-        {"id": "c1", "name": "A", "skills": ["python", "react"], "current_title": "Backend Engineer",
-         "summary": "Python developer with AWS experience"},
-        {"id": "c2", "name": "B", "skills": ["go", "kubernetes"], "current_title": "Senior Backend",
-         "summary": "Go engineer building distributed systems"},
-        {"id": "c3", "name": "C", "skills": ["python", "pytorch"], "current_title": "ML Engineer",
-         "summary": "Python ML engineer specializing in pytorch and deep learning"},
+        {
+            "id": "c1",
+            "name": "A",
+            "skills": ["python", "react"],
+            "current_title": "Backend Engineer",
+            "summary": "Python developer with AWS experience",
+        },
+        {
+            "id": "c2",
+            "name": "B",
+            "skills": ["go", "kubernetes"],
+            "current_title": "Senior Backend",
+            "summary": "Go engineer building distributed systems",
+        },
+        {
+            "id": "c3",
+            "name": "C",
+            "skills": ["python", "pytorch"],
+            "current_title": "ML Engineer",
+            "summary": "Python ML engineer specializing in pytorch and deep learning",
+        },
     ]
 
 
@@ -98,6 +116,7 @@ def test_bm25_save_load(tmp_path, sample_candidates):
 # ---------------------------------------------------------------------------
 # Reciprocal Rank Fusion
 # ---------------------------------------------------------------------------
+
 
 def test_rrf_fuses_two_rankings():
     """RRF should combine two rankings and rank items in both higher."""

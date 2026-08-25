@@ -26,7 +26,6 @@ from pathlib import Path
 from delete_raw_files import generate_deletion_receipt
 from generate_shortlist_pdf import create_shortlist_pdf
 
-
 STEP_TIMEOUT = 600
 
 
@@ -103,9 +102,15 @@ class AuditLog:
                 results.append((i, "OK", msg[:80]))
                 expected_hash = claimed_hash
             else:
-                results.append((i, "TAMPERED",
-                    "Expected hash {} but stored hash is {} — entry: {}".format(
-                        computed, claimed_hash, msg[:60])))
+                results.append(
+                    (
+                        i,
+                        "TAMPERED",
+                        "Expected hash {} but stored hash is {} — entry: {}".format(
+                            computed, claimed_hash, msg[:60]
+                        ),
+                    )
+                )
                 expected_hash = claimed_hash
         return results
 
@@ -150,10 +155,16 @@ def run_pilot(input_zip: Path, jd_file: Path, output_dir: Path, auto_delete: boo
         ingest_dir.mkdir(parents=True, exist_ok=True)
 
         _stream_subprocess(
-            [sys.executable, "ingest_encore.py",
-             "--input", str(input_zip),
-             "--output", str(ingest_dir)],
-            audit, "ingest",
+            [
+                sys.executable,
+                "ingest_encore.py",
+                "--input",
+                str(input_zip),
+                "--output",
+                str(ingest_dir),
+            ],
+            audit,
+            "ingest",
         )
         candidates_jsonl = ingest_dir / "candidates.jsonl"
         if not candidates_jsonl.exists():
@@ -171,13 +182,21 @@ def run_pilot(input_zip: Path, jd_file: Path, output_dir: Path, auto_delete: boo
         index_dir = output_dir / "index"
 
         _stream_subprocess(
-            [sys.executable, "precompute.py",
-             "--candidates", str(candidates_jsonl),
-             "--output", str(index_dir),
-             "--model", "mini",
-             "--index", "flat",
-             "--hybrid"],
-            audit, "index",
+            [
+                sys.executable,
+                "precompute.py",
+                "--candidates",
+                str(candidates_jsonl),
+                "--output",
+                str(index_dir),
+                "--model",
+                "mini",
+                "--index",
+                "flat",
+                "--hybrid",
+            ],
+            audit,
+            "index",
         )
         if not (index_dir / "candidates.faiss").exists():
             log("ERROR: candidates.faiss not found at {}".format(index_dir))
@@ -189,13 +208,21 @@ def run_pilot(input_zip: Path, jd_file: Path, output_dir: Path, auto_delete: boo
         search_out = output_dir / "search_results.json"
 
         _stream_subprocess(
-            [sys.executable, "search.py",
-             "--jd", str(jd_file),
-             "--top", "50",
-             "--index", str(index_dir),
-             "--json", str(search_out),
-             "--hybrid"],
-            audit, "search",
+            [
+                sys.executable,
+                "search.py",
+                "--jd",
+                str(jd_file),
+                "--top",
+                "50",
+                "--index",
+                str(index_dir),
+                "--json",
+                str(search_out),
+                "--hybrid",
+            ],
+            audit,
+            "search",
         )
         jd_text = jd_file.read_text(encoding="utf-8")
         if not search_out.exists():
@@ -204,7 +231,9 @@ def run_pilot(input_zip: Path, jd_file: Path, output_dir: Path, auto_delete: boo
 
         with open(search_out) as f:
             results = json.load(f)
-        result_count = len(results) if isinstance(results, list) else len(results.get("results", []))
+        result_count = (
+            len(results) if isinstance(results, list) else len(results.get("results", []))
+        )
         log("  ✓ Search complete — {} candidates ranked → {}".format(result_count, search_out))
 
         # ── Step 4: PDF ────────────────────────────────────────────
@@ -232,8 +261,9 @@ def run_pilot(input_zip: Path, jd_file: Path, output_dir: Path, auto_delete: boo
             log("  ✓ All transient data deleted. Receipt → {}".format(receipt_path))
 
         log("✅ Pilot completed successfully.")
-        audit.write("PILOT COMPLETE | auto_delete={} | output_dir={}".format(
-            auto_delete, output_dir))
+        audit.write(
+            "PILOT COMPLETE | auto_delete={} | output_dir={}".format(auto_delete, output_dir)
+        )
 
         # Self-verify: prove the hash chain is intact right after writing
         chain_results = audit.verify()
@@ -276,8 +306,11 @@ def cmd_verify(audit_log_path: Path):
 
     total = len([r for r in results if r[1] in ("OK", "TAMPERED")])
     print("\n---")
-    print("Entries checked: {}  |  Tampered: {}  |  Verified: {}".format(
-        total, tampered, total - tampered))
+    print(
+        "Entries checked: {}  |  Tampered: {}  |  Verified: {}".format(
+            total, tampered, total - tampered
+        )
+    )
     if tampered:
         print("⚠️  CHAIN BROKEN — {} tampered entries detected.".format(tampered))
         sys.exit(1)
@@ -296,16 +329,25 @@ def main():
             "  python pilot_executor.py --verify-log ./pilot_output/audit.chain.log"
         ),
     )
-    parser.add_argument("--input-zip", type=Path,
-                        help="Path to Encore export ZIP")
-    parser.add_argument("--jd-file", type=Path,
-                        help="Job description text file")
-    parser.add_argument("--output-dir", type=Path, default=Path("./pilot_output"),
-                        help="Output directory (default: ./pilot_output)")
-    parser.add_argument("--auto-delete", action="store_true",
-                        help="Delete all transient data after processing (raw + index + results)")
-    parser.add_argument("--verify-log", type=Path, default=None,
-                        help="Verify hash chain of an existing audit log, then exit")
+    parser.add_argument("--input-zip", type=Path, help="Path to Encore export ZIP")
+    parser.add_argument("--jd-file", type=Path, help="Job description text file")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("./pilot_output"),
+        help="Output directory (default: ./pilot_output)",
+    )
+    parser.add_argument(
+        "--auto-delete",
+        action="store_true",
+        help="Delete all transient data after processing (raw + index + results)",
+    )
+    parser.add_argument(
+        "--verify-log",
+        type=Path,
+        default=None,
+        help="Verify hash chain of an existing audit log, then exit",
+    )
     args = parser.parse_args()
 
     # ── Verify mode (no pilot run) ─────────────────────────────────
@@ -336,8 +378,11 @@ def main():
     if receipt:
         print("  \U0001f9fe Deletion receipt: {}".format(receipt))
     print("  \U0001f4cb Audit log:        {}".format(args.output_dir / "audit.chain.log"))
-    print("  \U0001f50d Verify:           python pilot_executor.py --verify-log {}".format(
-        args.output_dir / "audit.chain.log"))
+    print(
+        "  \U0001f50d Verify:           python pilot_executor.py --verify-log {}".format(
+            args.output_dir / "audit.chain.log"
+        )
+    )
     print("{}".format("=" * 56))
 
 

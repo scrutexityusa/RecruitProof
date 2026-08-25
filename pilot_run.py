@@ -39,20 +39,18 @@ Pipeline:
     6. audit_ledger.py         — hash-chain all events → audit_ledger.jsonl
     7. zip evidence packet     — everything → evidence_packet.zip
 """
+
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import os
-import shutil
 import subprocess
 import sys
 import time
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional
-
+from typing import Dict, List
 
 # Add repo root to path
 REPO_ROOT = Path(__file__).parent
@@ -69,18 +67,20 @@ def _run(cmd: List[str], label: str, ledger: List[Dict]) -> subprocess.Completed
     result = subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO_ROOT))
     elapsed = time.time() - t0
     # Log to audit ledger
-    ledger.append({
-        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "action": label.lower().replace(" ", "_"),
-        "command": " ".join(cmd),
-        "returncode": result.returncode,
-        "elapsed_seconds": round(elapsed, 2),
-        "stdout_lines": len(result.stdout.splitlines()),
-        "stderr_lines": len(result.stderr.splitlines()),
-    })
+    ledger.append(
+        {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "action": label.lower().replace(" ", "_"),
+            "command": " ".join(cmd),
+            "returncode": result.returncode,
+            "elapsed_seconds": round(elapsed, 2),
+            "stdout_lines": len(result.stdout.splitlines()),
+            "stderr_lines": len(result.stderr.splitlines()),
+        }
+    )
     if result.returncode != 0:
         print(f"  ⚠ {label} returned exit code {result.returncode}", file=sys.stderr)
-        print(f"  stderr (last 5 lines):", file=sys.stderr)
+        print("  stderr (last 5 lines):", file=sys.stderr)
         for line in result.stderr.strip().splitlines()[-5:]:
             print(f"    {line}", file=sys.stderr)
     else:
@@ -98,12 +98,11 @@ def _sha256_file(path: str) -> str:
 
 def _build_shortlist_pdf(run_dir: Path, shortlist_json: str, out_pdf: str, label: str) -> None:
     """Build a shortlist PDF from search results JSON using reportlab."""
-    from reportlab.lib.pagesizes import letter
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.units import inch
     from reportlab.lib import colors
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import inch
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     with open(shortlist_json) as f:
         data = json.load(f)
@@ -112,27 +111,55 @@ def _build_shortlist_pdf(run_dir: Path, shortlist_json: str, out_pdf: str, label
     parsed_jd = data.get("parsed_jd", {})
 
     styles = getSampleStyleSheet()
-    styles.add(ParagraphStyle(name="H1", parent=styles["Title"],
-                              fontSize=22, textColor=colors.HexColor("#0f766e"), spaceAfter=6))
-    styles.add(ParagraphStyle(name="Sub", parent=styles["Normal"],
-                              fontSize=11, textColor=colors.HexColor("#475569"), spaceAfter=18))
-    styles.add(ParagraphStyle(name="Body", parent=styles["Normal"],
-                              fontSize=10, spaceAfter=4))
-    styles.add(ParagraphStyle(name="Reason", parent=styles["Normal"],
-                              fontSize=9, textColor=colors.HexColor("#64748b"), spaceAfter=8))
+    styles.add(
+        ParagraphStyle(
+            name="H1",
+            parent=styles["Title"],
+            fontSize=22,
+            textColor=colors.HexColor("#0f766e"),
+            spaceAfter=6,
+        )
+    )
+    styles.add(
+        ParagraphStyle(
+            name="Sub",
+            parent=styles["Normal"],
+            fontSize=11,
+            textColor=colors.HexColor("#475569"),
+            spaceAfter=18,
+        )
+    )
+    styles.add(ParagraphStyle(name="Body", parent=styles["Normal"], fontSize=10, spaceAfter=4))
+    styles.add(
+        ParagraphStyle(
+            name="Reason",
+            parent=styles["Normal"],
+            fontSize=9,
+            textColor=colors.HexColor("#64748b"),
+            spaceAfter=8,
+        )
+    )
 
-    doc = SimpleDocTemplate(out_pdf, pagesize=letter,
-                            topMargin=0.75 * inch, bottomMargin=0.75 * inch,
-                            leftMargin=0.75 * inch, rightMargin=0.75 * inch)
+    doc = SimpleDocTemplate(
+        out_pdf,
+        pagesize=letter,
+        topMargin=0.75 * inch,
+        bottomMargin=0.75 * inch,
+        leftMargin=0.75 * inch,
+        rightMargin=0.75 * inch,
+    )
     story = []
 
     story.append(Paragraph("RecruitProof — Shortlist", styles["H1"]))
-    story.append(Paragraph(
-        f"<b><font color='#9333ea'>PILOT OUTPUT — {label}</font></b><br/>"
-        f"Role: <b>{parsed_jd.get('title', 'N/A')}</b> &nbsp;·&nbsp; "
-        f"Generated: {time.strftime('%Y-%m-%d', time.gmtime())} &nbsp;·&nbsp; "
-        f"Top {len(results)} candidates",
-        styles["Sub"]))
+    story.append(
+        Paragraph(
+            f"<b><font color='#9333ea'>PILOT OUTPUT — {label}</font></b><br/>"
+            f"Role: <b>{parsed_jd.get('title', 'N/A')}</b> &nbsp;·&nbsp; "
+            f"Generated: {time.strftime('%Y-%m-%d', time.gmtime())} &nbsp;·&nbsp; "
+            f"Top {len(results)} candidates",
+            styles["Sub"],
+        )
+    )
 
     # Table
     rows = [["#", "Name", "Title @ Company", "YoE", "Score", "Missing skills"]]
@@ -144,36 +171,56 @@ def _build_shortlist_pdf(run_dir: Path, shortlist_json: str, out_pdf: str, label
         yoe_str = f"{yoe}y" if yoe is not None else "?"
         score = r.get("score_10", 0)
         missing = ", ".join(r.get("missing_skills", [])[:3]) or "—"
-        rows.append([str(r.get("rank", "")), name[:20], f"{title} @ {company}",
-                     yoe_str, f"{score}", missing[:30]])
+        rows.append(
+            [
+                str(r.get("rank", "")),
+                name[:20],
+                f"{title} @ {company}",
+                yoe_str,
+                f"{score}",
+                missing[:30],
+            ]
+        )
 
-    tbl = Table(rows, colWidths=[0.3*inch, 1.3*inch, 2.2*inch, 0.5*inch, 0.6*inch, 1.8*inch])
-    tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f1f5f9")]),
-        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#dcfce7")),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-    ]))
+    tbl = Table(
+        rows, colWidths=[0.3 * inch, 1.3 * inch, 2.2 * inch, 0.5 * inch, 0.6 * inch, 1.8 * inch]
+    )
+    tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f1f5f9")]),
+                ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#dcfce7")),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
     story.append(tbl)
     story.append(Spacer(1, 18))
 
     # Top 3 details
     story.append(Paragraph("Top 3 Details", styles["H1"]))
     for r in results[:3]:
-        story.append(Paragraph(
-            f"<b>#{r.get('rank')} {r.get('name', '?')} — {r.get('score_10', 0)}/10</b>",
-            styles["Body"]))
+        story.append(
+            Paragraph(
+                f"<b>#{r.get('rank')} {r.get('name', '?')} — {r.get('score_10', 0)}/10</b>",
+                styles["Body"],
+            )
+        )
         sig = r.get("signals", {})
-        story.append(Paragraph(
-            f"Semantic={sig.get('semantic', 0):.2f} · Role-Fit={sig.get('role_fit', 0):.2f} · "
-            f"Skills={sig.get('skills', 0):.2f} · Behavioral={sig.get('behavioral', 0):.2f} · "
-            f"Career={sig.get('career', 0):.2f}",
-            styles["Body"]))
+        story.append(
+            Paragraph(
+                f"Semantic={sig.get('semantic', 0):.2f} · Role-Fit={sig.get('role_fit', 0):.2f} · "
+                f"Skills={sig.get('skills', 0):.2f} · Behavioral={sig.get('behavioral', 0):.2f} · "
+                f"Career={sig.get('career', 0):.2f}",
+                styles["Body"],
+            )
+        )
         matched = ", ".join(r.get("matched_skills", [])[:5]) or "—"
         missing = ", ".join(r.get("missing_skills", [])) or "(none — full coverage)"
         story.append(Paragraph(f"✓ Matched: {matched}", styles["Body"]))
@@ -190,17 +237,22 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Example:
-  python pilot_run.py --zip imports/export.zip --jd data/jds/senior_backend.txt --out runs/pilot_001 --top 50 --delete-raw
+  python pilot_run.py --zip imports/export.zip --jd data/jds/senior_backend.txt \
+      --out runs/pilot_001 --top 50 --delete-raw
         """.strip(),
     )
     ap.add_argument("--zip", required=True, help="Path to the Encore export ZIP")
     ap.add_argument("--jd", required=True, help="Path to the job description .txt file")
     ap.add_argument("--out", required=True, help="Output directory for the evidence packet")
     ap.add_argument("--top", type=int, default=50, help="Number of top candidates (default: 50)")
-    ap.add_argument("--delete-raw", action="store_true", help="Delete raw resume files after processing")
+    ap.add_argument(
+        "--delete-raw", action="store_true", help="Delete raw resume files after processing"
+    )
     ap.add_argument("--label", default="Pilot Run", help="Label for the report header")
     ap.add_argument("--customer", default="[Customer]", help="Customer name for reports")
-    ap.add_argument("--model", choices=["bge", "mini"], default="mini", help="Embedding model (default: mini)")
+    ap.add_argument(
+        "--model", choices=["bge", "mini"], default="mini", help="Embedding model (default: mini)"
+    )
     args = ap.parse_args()
 
     run_dir = Path(args.out)
@@ -211,7 +263,7 @@ Example:
     t_start = time.time()
 
     print(f"\n{'#'*60}", file=sys.stderr)
-    print(f"  RecruitProof Pilot Run", file=sys.stderr)
+    print("  RecruitProof Pilot Run", file=sys.stderr)
     print(f"  Run ID: {run_id}", file=sys.stderr)
     print(f"  ZIP: {args.zip}", file=sys.stderr)
     print(f"  JD: {args.jd}", file=sys.stderr)
@@ -221,87 +273,150 @@ Example:
     print(f"{'#'*60}", file=sys.stderr)
 
     # Step 1: Ingest
-    ingest_result = _run([
-        sys.executable, "ingest_encore.py",
-        "--input", args.zip,
-        "--output", str(run_dir),
-    ], "Step 1: Ingest Encore ZIP", ledger)
+    _run(
+        [
+            sys.executable,
+            "ingest_encore.py",
+            "--input",
+            args.zip,
+            "--output",
+            str(run_dir),
+        ],
+        "Step 1: Ingest Encore ZIP",
+        ledger,
+    )
 
     candidates_jsonl = run_dir / "candidates.jsonl"
     if not candidates_jsonl.exists():
-        print(f"\n❌ FATAL: Ingest did not produce candidates.jsonl. Pipeline stopped.", file=sys.stderr)
+        print(
+            "\n❌ FATAL: Ingest did not produce candidates.jsonl. Pipeline stopped.",
+            file=sys.stderr,
+        )
         _write_manifest(run_dir, ledger, t_start, args, status="failed", error="ingest_failed")
         sys.exit(1)
 
     # Step 2: Build hybrid index
     index_dir = run_dir / "index"
-    precompute_result = _run([
-        sys.executable, "precompute.py",
-        "--candidates", str(candidates_jsonl),
-        "--output", str(index_dir),
-        "--model", args.model,
-        "--index", "flat",
-        "--hybrid",
-    ], "Step 2: Build FAISS + BM25 hybrid index", ledger)
+    _run(
+        [
+            sys.executable,
+            "precompute.py",
+            "--candidates",
+            str(candidates_jsonl),
+            "--output",
+            str(index_dir),
+            "--model",
+            args.model,
+            "--index",
+            "flat",
+            "--hybrid",
+        ],
+        "Step 2: Build FAISS + BM25 hybrid index",
+        ledger,
+    )
 
     if not (index_dir / "candidates.faiss").exists():
-        print(f"\n❌ FATAL: Precompute did not produce candidates.faiss. Pipeline stopped.", file=sys.stderr)
+        print(
+            "\n❌ FATAL: Precompute did not produce candidates.faiss. Pipeline stopped.",
+            file=sys.stderr,
+        )
         _write_manifest(run_dir, ledger, t_start, args, status="failed", error="precompute_failed")
         sys.exit(1)
 
     # Step 3: Search
     shortlist_json = run_dir / f"shortlist_top{args.top}.json"
     shortlist_csv = run_dir / f"shortlist_top{args.top}.csv"
-    search_result = _run([
-        sys.executable, "search.py",
-        "--jd", args.jd,
-        "--top", str(args.top),
-        "--hybrid",
-        "--index", str(index_dir),
-        "--candidates", str(candidates_jsonl),
-        "--json", str(shortlist_json),
-        "--csv", str(shortlist_csv),
-    ], f"Step 3: Search top-{args.top} candidates", ledger)
+    _run(
+        [
+            sys.executable,
+            "search.py",
+            "--jd",
+            args.jd,
+            "--top",
+            str(args.top),
+            "--hybrid",
+            "--index",
+            str(index_dir),
+            "--candidates",
+            str(candidates_jsonl),
+            "--json",
+            str(shortlist_json),
+            "--csv",
+            str(shortlist_csv),
+        ],
+        f"Step 3: Search top-{args.top} candidates",
+        ledger,
+    )
 
     if not shortlist_json.exists():
-        print(f"\n❌ FATAL: Search did not produce shortlist JSON. Pipeline stopped.", file=sys.stderr)
+        print(
+            "\n❌ FATAL: Search did not produce shortlist JSON. Pipeline stopped.", file=sys.stderr
+        )
         _write_manifest(run_dir, ledger, t_start, args, status="failed", error="search_failed")
         sys.exit(1)
 
     # Step 4: Build shortlist PDF
-    print(f"\n  Step 4: Build shortlist PDF...", file=sys.stderr)
+    print("\n  Step 4: Build shortlist PDF...", file=sys.stderr)
     shortlist_pdf = run_dir / f"shortlist_top{args.top}.pdf"
     try:
         _build_shortlist_pdf(run_dir, str(shortlist_json), str(shortlist_pdf), args.label)
-        ledger.append({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                       "action": "build_shortlist_pdf", "returncode": 0, "elapsed_seconds": 0.1})
+        ledger.append(
+            {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "action": "build_shortlist_pdf",
+                "returncode": 0,
+                "elapsed_seconds": 0.1,
+            }
+        )
     except Exception as e:
         print(f"  ⚠ Shortlist PDF failed: {e}", file=sys.stderr)
-        ledger.append({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                       "action": "build_shortlist_pdf", "returncode": 1, "error": str(e)})
+        ledger.append(
+            {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "action": "build_shortlist_pdf",
+                "returncode": 1,
+                "error": str(e),
+            }
+        )
 
     # Step 5: Generate proof report
     proof_report = run_dir / "proof_report.pdf"
-    _run([
-        sys.executable, "proof/million_cv_scan/generate_proof_report.py",
-        "--run", str(run_dir),
-        "--out", str(proof_report),
-        "--customer", args.customer,
-    ], "Step 5: Generate proof report PDF", ledger)
+    _run(
+        [
+            sys.executable,
+            "proof/million_cv_scan/generate_proof_report.py",
+            "--run",
+            str(run_dir),
+            "--out",
+            str(proof_report),
+            "--customer",
+            args.customer,
+        ],
+        "Step 5: Generate proof report PDF",
+        ledger,
+    )
 
     # Step 6: Delete raw files (if requested)
-    deletion_receipt_pdf = run_dir / "deletion_receipt.pdf"
-    deletion_receipt_json = run_dir / "deletion_receipt.json"
+    run_dir / "deletion_receipt.pdf"
+    run_dir / "deletion_receipt.json"
     if args.delete_raw:
-        _run([
-            sys.executable, "proof/million_cv_scan/delete_raw_files.py",
-            "--run", str(run_dir),
-            "--confirm",
-            "--customer", args.customer,
-        ], "Step 6: Delete raw resume files + generate deletion receipt", ledger)
+        _run(
+            [
+                sys.executable,
+                "proof/million_cv_scan/delete_raw_files.py",
+                "--run",
+                str(run_dir),
+                "--confirm",
+                "--customer",
+                args.customer,
+            ],
+            "Step 6: Delete raw resume files + generate deletion receipt",
+            ledger,
+        )
 
     # Step 7: Write audit ledger using the hash-chained AuditLedger class
     from audit_ledger import AuditLedger
+
     audit_path = run_dir / "audit_ledger.jsonl"
     ledger_obj = AuditLedger(str(audit_path))
     for entry in ledger:
@@ -311,10 +426,12 @@ Example:
             actor="pilot_run.py",
             run_id=run_id,
         )
-    print(f"\n  ✓ Audit ledger → {audit_path} ({len(ledger)} events, hash-chained)", file=sys.stderr)
+    print(
+        f"\n  ✓ Audit ledger → {audit_path} ({len(ledger)} events, hash-chained)", file=sys.stderr
+    )
 
     # Step 8: Write run manifest
-    manifest = _write_manifest(run_dir, ledger, t_start, args, status="complete")
+    _write_manifest(run_dir, ledger, t_start, args, status="complete")
 
     # Step 9: Zip evidence packet
     evidence_zip = run_dir / "evidence_packet.zip"
@@ -324,12 +441,15 @@ Example:
             if p.name == "evidence_packet.zip" or p.is_dir():
                 continue
             zf.write(p, p.name)
-    print(f"  ✓ Evidence packet → {evidence_zip} ({evidence_zip.stat().st_size / 1024:.0f} KB)", file=sys.stderr)
+    print(
+        f"  ✓ Evidence packet → {evidence_zip} ({evidence_zip.stat().st_size / 1024:.0f} KB)",
+        file=sys.stderr,
+    )
 
     # Summary
     elapsed = time.time() - t_start
     print(f"\n{'#'*60}", file=sys.stderr)
-    print(f"  PILOT RUN COMPLETE", file=sys.stderr)
+    print("  PILOT RUN COMPLETE", file=sys.stderr)
     print(f"  Run ID: {run_id}", file=sys.stderr)
     print(f"  Total time: {elapsed:.1f}s", file=sys.stderr)
     print(f"  Output: {run_dir}", file=sys.stderr)
@@ -337,8 +457,14 @@ Example:
     print(f"{'#'*60}", file=sys.stderr)
 
 
-def _write_manifest(run_dir: Path, ledger: List[Dict], t_start: float,
-                    args: argparse.Namespace, status: str, error: str = "") -> Dict:
+def _write_manifest(
+    run_dir: Path,
+    ledger: List[Dict],
+    t_start: float,
+    args: argparse.Namespace,
+    status: str,
+    error: str = "",
+) -> Dict:
     """Write run_manifest.json with hashes of all output files."""
     manifest = {
         "run_id": run_dir.name,

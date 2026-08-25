@@ -3,52 +3,56 @@ jd_parser.py — Lightweight Job Description Parser
 =================================================
 
 Extracts structured fields from free-form JD text so the MultiSignalRanker
-has clean inputs. Uses regex + skill gazetteer — no LLM call required for the
-base search (keeps the demo <5s end-to-end).
+has clean inputs. Uses regex + the shared canonical skill vocabulary — no LLM
+call required for the base search.
 
 Extracts:
-  * title          (first non-empty line that looks like a job title)
-  * seniority      (intern|junior|mid|senior|staff|principal|director|...)
-  * required_skills (intersection with SKILL_GAZETTEER)
+  * title                 (first non-empty line that looks like a job title)
+  * seniority             (intern|junior|mid|senior|staff|principal|director|...)
+  * required_skills       (canonical names, from the requirements section)
   * nice_to_have
-  * min_yoe        (from "X+ years" patterns)
-  * location       (from "Location:" line)
-  * remote_ok
-  * visa_required
+  * min_yoe               (from "X+ years" patterns)
+  * location              (from "Location:" line)
+  * remote_ok             (negation-aware)
+  * sponsorship_available ("yes" | "no" | None — see below)
+
+Negation handling
+-----------------
+The flag extractors used to detect *mention* rather than meaning, so
+"This role is NOT remote" set `remote_ok = True`, and "We are unable to offer
+visa sponsorship" set `visa_required = True`. The remote case had real ranking
+impact: a truthy `remote_ok` short-circuits the location component of role-fit
+to 1.0 for every candidate, silently deleting location from the score on any
+JD that merely contained the word "remote".
+
+Both now scan a window before the match for negation cues.
+
+`visa_required` is gone. It was a boolean trying to express a three-state
+fact, and nothing consumed it. `sponsorship_available` replaces it with
+"yes" / "no" / None (unstated).
+
+Skill extraction lives in `skills.py`, which knows that `c++` cannot be
+matched with a trailing `\\b` and that the bare word "go" is usually a verb.
 """
+
 from __future__ import annotations
 
 import re
-from typing import Dict, List
+from typing import Dict, List, Optional
 
-# A broad gazetteer. Extend with your domain. Lowercase, single-token entries
-# are matched as whole words; multi-word entries use phrase match.
-SKILL_GAZETTEER = [
-    # languages
-    "python", "go", "golang", "rust", "java", "kotlin", "swift", "typescript", "javascript",
-    "c++", "c#", "ruby", "php", "scala", "elixir", "clojure",
-    # frontend
-    "react", "react native", "next.js", "vue", "angular", "svelte", "tailwind css",
-    "redux", "graphql", "html", "css", "sass", "storybook",
-    # backend
-    "node.js", "express", "django", "flask", "fastapi", "spring", "rails", "laravel",
-    "gin", "echo", "fiber",
-    # data / ml
-    "pytorch", "tensorflow", "keras", "scikit-learn", "pandas", "numpy", "spark",
-    "airflow", "dbt", "llms", "rag", "machine learning", "deep learning",
-    "nlp", "computer vision", "reinforcement learning", "mlops", "vector databases",
-    # infra / cloud
-    "aws", "gcp", "azure", "kubernetes", "docker", "terraform", "ansible",
-    "linux", "nginx", "prometheus", "grafana", "elasticsearch", "kafka",
-    "redis", "postgresql", "mysql", "mongodb", "cassandra", "clickhouse",
-    "microservices", "distributed systems", "ci/cd", "gitops", "argocd",
-    # dev practices
-    "agile", "scrum", "tdd", "ddd", "open source",
-]
+from seniority import detect_seniority
+from skills import CANONICAL_SKILLS, extract_skills
+
+# Kept as a module-level name because external callers and docs reference it.
+SKILL_GAZETTEER = CANONICAL_SKILLS
 
 NICE_TO_HAVE_PATTERNS = [
-    r"\bnice[- ]to[- ]have\b", r"\bbonus\b", r"\bpluses?\b", r"\bpreferred\b",
-    r"\bideally\b", r"\bwill be a plus\b",
+    r"\bnice[- ]to[- ]have\b",
+    r"\bbonus\b",
+    r"\bpluses?\b",
+    r"\bpreferred\b",
+    r"\bideally\b",
+    r"\bwill be a plus\b",
 ]
 
 YOE_PATTERNS = [
@@ -59,71 +63,100 @@ YOE_PATTERNS = [
     r"at least\s+(\d+)\s*\+?\s*years?",
 ]
 
-SENIORITY_KEYWORDS = {
-    "intern": "intern", "junior": "junior", "jr": "junior",
-    "associate": "associate", "mid": "mid",
-    "senior": "senior", "sr": "senior", "lead": "senior",
-    "staff": "staff", "principal": "principal",
-    "director": "director", "head of": "director", "vp of": "vp",
-    "chief": "cto", "cto": "cto",
-}
+REMOTE_PATTERNS = [r"\bremote\b", r"\bwork from home\b", r"\bwfh\b", r"\bfully distributed\b"]
+SPONSORSHIP_PATTERNS = [r"\bvisa sponsorship\b", r"\bsponsor(?:ship)?\b", r"\bh1b\b", r"\bh-1b\b"]
 
-REMOTE_PATTERNS = [r"\bremote\b", r"\bwork from home\b", r"\bwfh\b", r"\banywhere\b"]
-VISA_PATTERNS = [r"\bvisa sponsorship\b", r"\bsponsor(?:ship)?\b", r"\bh1b\b", r"\bopt\b"]
+#: Cues that invert the meaning of a match appearing shortly after them.
+_NEGATION = re.compile(
+    r"\b(?:not|no|non|never|cannot|can't|cant|unable|without|unfortunately|"
+    r"don't|dont|does not|doesn't|doesnt|are not|aren't|is not|isn't|"
+    r"ineligible|excluded?|precluded?)\b",
+    re.IGNORECASE,
+)
+
+#: How far back to look for a negation cue, in characters.
+_NEGATION_WINDOW = 45
 
 
-def _find_skills(text: str, gazetteer: List[str]) -> List[str]:
-    text_lower = text.lower()
-    found = []
-    for skill in gazetteer:
-        # word-boundary match for single tokens, phrase match for multi-word
-        pattern = r"\b" + re.escape(skill) + r"\b"
-        if re.search(pattern, text_lower):
-            # Preserve original capitalization from the JD where possible.
-            m = re.search(pattern, text_lower)
-            if m:
-                found.append(skill)
-    # de-dup preserving order
-    seen = set()
-    out = []
-    for s in found:
-        if s not in seen:
-            seen.add(s)
-            out.append(s)
-    return out
+def _is_negated(text: str, match_start: int) -> bool:
+    """True if a negation cue appears shortly before `match_start`.
+
+    The window stops at the previous sentence boundary so a negation in an
+    unrelated earlier sentence doesn't leak forward.
+    """
+    left = text[max(0, match_start - _NEGATION_WINDOW) : match_start]
+    # Trim to the current sentence/clause.
+    for boundary in (". ", "! ", "? ", "\n"):
+        idx = left.rfind(boundary)
+        if idx != -1:
+            left = left[idx + len(boundary) :]
+    return bool(_NEGATION.search(left))
+
+
+def _flag_with_negation(text: str, patterns: List[str]) -> Optional[bool]:
+    """Detect a flag, honouring negation.
+
+    Returns True if affirmed, False if explicitly negated, None if unstated.
+    An explicit negation anywhere wins over an affirmative mention, since
+    "Remote friendly, but this role is not remote" should not read as remote.
+    """
+    saw_affirmative = False
+    for pat in patterns:
+        for m in re.finditer(pat, text, re.IGNORECASE):
+            if _is_negated(text, m.start()):
+                return False
+            saw_affirmative = True
+    return True if saw_affirmative else None
+
+
+def _find_skills(text: str, gazetteer: Optional[List[str]] = None) -> List[str]:
+    """Find canonical skills in text.
+
+    `gazetteer` is accepted for backwards compatibility and ignored — the
+    vocabulary lives in `skills.py` so the parser and the ranker cannot
+    disagree about what a skill is called.
+    """
+    return extract_skills(text)
 
 
 def parse_jd(jd_text: str) -> Dict:
     """Parse free-form JD text into a structured dict.
 
     Returns keys: title, seniority, required_skills, nice_to_have, min_yoe,
-    location, remote_ok, visa_required.
+    location, remote_ok, sponsorship_available.
     """
     text = jd_text.strip()
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
 
     # --- title: first non-empty line that doesn't start with a label
     title = ""
     for line in lines:
         ll = line.lower()
-        if any(ll.startswith(p) for p in ("about", "we are", "we're", "job description",
-                                           "responsibilities", "requirements", "what you", "you will",
-                                           "location:", "company:", "team:")):
+        if any(
+            ll.startswith(p)
+            for p in (
+                "about",
+                "we are",
+                "we're",
+                "job description",
+                "responsibilities",
+                "requirements",
+                "what you",
+                "you will",
+                "location:",
+                "company:",
+                "team:",
+            )
+        ):
             continue
-        # strip trailing punctuation
         title = line.rstrip(":").strip()
         break
 
-    # --- seniority
-    seniority = "mid"
-    title_lower = (title or "").lower()
-    for kw, band in SENIORITY_KEYWORDS.items():
-        if re.search(rf"\b{re.escape(kw)}\b", title_lower):
-            seniority = band
-            break
+    # --- seniority (shared ladder; highest band in the title wins)
+    seniority = detect_seniority(title)
 
     # --- skills (whole JD)
-    all_skills = _find_skills(text, SKILL_GAZETTEER)
+    all_skills = extract_skills(text)
 
     # --- split required vs nice-to-have by section
     nice_section_start = None
@@ -135,9 +168,8 @@ def parse_jd(jd_text: str) -> Dict:
     if nice_section_start is not None:
         req_text = text[:nice_section_start]
         nice_text = text[nice_section_start:]
-        required_skills = _find_skills(req_text, SKILL_GAZETTEER)
-        nice_to_have = _find_skills(nice_text, SKILL_GAZETTEER)
-        # nice_to_have that also appear in required shouldn't double-count
+        required_skills = extract_skills(req_text)
+        nice_to_have = extract_skills(nice_text)
         nice_to_have = [s for s in nice_to_have if s not in required_skills]
     else:
         # No nice-to-have section: top-N skills by appearance become required
@@ -158,9 +190,12 @@ def parse_jd(jd_text: str) -> Dict:
     if loc_match:
         location = loc_match.group(1).strip()
 
-    # --- remote / visa flags
-    remote_ok = any(re.search(p, text, re.IGNORECASE) for p in REMOTE_PATTERNS)
-    visa_required = any(re.search(p, text, re.IGNORECASE) for p in VISA_PATTERNS)
+    # --- remote / sponsorship flags (negation-aware)
+    remote_flag = _flag_with_negation(text, REMOTE_PATTERNS)
+    sponsorship_flag = _flag_with_negation(text, SPONSORSHIP_PATTERNS)
+    sponsorship_available = (
+        None if sponsorship_flag is None else ("yes" if sponsorship_flag else "no")
+    )
 
     return {
         "title": title,
@@ -169,7 +204,7 @@ def parse_jd(jd_text: str) -> Dict:
         "nice_to_have": nice_to_have,
         "min_yoe": min_yoe,
         "location": location,
-        "remote_ok": remote_ok,
-        "visa_required": visa_required,
+        "remote_ok": bool(remote_flag),
+        "sponsorship_available": sponsorship_available,
         "raw_text": text,
     }

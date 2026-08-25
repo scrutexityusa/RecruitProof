@@ -18,6 +18,7 @@ CLI:
     python audit_ledger.py --verify runs/pilot_001/audit_ledger.jsonl
     python audit_ledger.py --read runs/pilot_001/audit_ledger.jsonl
 """
+
 from __future__ import annotations
 
 import argparse
@@ -54,8 +55,14 @@ class AuditLedger:
                     continue
         self._previous_hash = last_hash
 
-    def append(self, action: str, details: Dict[str, Any], actor: str = "system",
-               run_id: str = "", pii_hashes: Optional[List[str]] = None) -> Dict:
+    def append(
+        self,
+        action: str,
+        details: Dict[str, Any],
+        actor: str = "system",
+        run_id: str = "",
+        pii_hashes: Optional[List[str]] = None,
+    ) -> Dict:
         """Append a new event to the ledger. Returns the event dict."""
         event = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -106,18 +113,22 @@ class AuditLedger:
 
                 # Check previous_hash linkage
                 if event.get("previous_hash", "") != previous_hash:
-                    print(f"  ✗ Line {line_num}: previous_hash mismatch "
-                          f"(expected {previous_hash[:12]}..., got {event.get('previous_hash', '')[:12]}...)",
-                          file=sys.stderr)
+                    print(
+                        f"  ✗ Line {line_num}: previous_hash mismatch "
+                        f"(expected {previous_hash[:12]}..., got {event.get('previous_hash', '')[:12]}...)",
+                        file=sys.stderr,
+                    )
                     return False
 
                 # Recompute hash
                 event_str = json.dumps(event, sort_keys=True)
                 computed_hash = hashlib.sha256(event_str.encode()).hexdigest()
                 if computed_hash != stored_hash:
-                    print(f"  ✗ Line {line_num}: event_hash mismatch "
-                          f"(stored {stored_hash[:12]}..., computed {computed_hash[:12]}...)",
-                          file=sys.stderr)
+                    print(
+                        f"  ✗ Line {line_num}: event_hash mismatch "
+                        f"(stored {stored_hash[:12]}..., computed {computed_hash[:12]}...)",
+                        file=sys.stderr,
+                    )
                     return False
 
                 previous_hash = stored_hash

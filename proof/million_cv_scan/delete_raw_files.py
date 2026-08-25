@@ -12,12 +12,12 @@ Usage:
 
 Without --confirm, the script does a dry run (lists what would be deleted).
 """
+
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -81,13 +81,15 @@ def delete_files(files: List[Path], confirm: bool, audit_log: List[Dict]) -> Dic
                 f.unlink()
                 summary["deleted"] += 1
                 summary["total_bytes_freed"] += size
-                audit_log.append({
-                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "action": "delete_raw_file",
-                    "detail": f"deleted {f.name} (sha256:{sha[:12]}...)",
-                    "user": "delete_raw_files.py",
-                    "ip": "localhost",
-                })
+                audit_log.append(
+                    {
+                        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "action": "delete_raw_file",
+                        "detail": f"deleted {f.name} (sha256:{sha[:12]}...)",
+                        "user": "delete_raw_files.py",
+                        "ip": "localhost",
+                    }
+                )
             summary["files"].append(entry)
         except Exception as e:
             summary["failed"] += 1
@@ -115,23 +117,36 @@ def write_receipt(summary: Dict, run_dir: Path, customer: str) -> Path:
         json.dump(receipt_data, f, indent=2)
     # PDF receipt
     try:
-        from reportlab.lib.pagesizes import letter
-        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-        from reportlab.lib.units import inch
         from reportlab.lib import colors
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
         from reportlab.lib.enums import TA_CENTER
+        from reportlab.lib.pagesizes import letter
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.lib.units import inch
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
         pdf_path = run_dir / "deletion_receipt.pdf"
-        doc = SimpleDocTemplate(str(pdf_path), pagesize=letter,
-                                topMargin=0.75 * inch, bottomMargin=0.75 * inch,
-                                leftMargin=0.75 * inch, rightMargin=0.75 * inch)
+        doc = SimpleDocTemplate(
+            str(pdf_path),
+            pagesize=letter,
+            topMargin=0.75 * inch,
+            bottomMargin=0.75 * inch,
+            leftMargin=0.75 * inch,
+            rightMargin=0.75 * inch,
+        )
         styles = getSampleStyleSheet()
-        styles.add(ParagraphStyle(name="CertTitle", parent=styles["Title"],
-                                  fontSize=20, textColor=colors.HexColor("#0f766e"),
-                                  alignment=TA_CENTER, spaceAfter=18))
-        styles.add(ParagraphStyle(name="CertBody", parent=styles["Normal"],
-                                  fontSize=11, spaceAfter=6))
+        styles.add(
+            ParagraphStyle(
+                name="CertTitle",
+                parent=styles["Title"],
+                fontSize=20,
+                textColor=colors.HexColor("#0f766e"),
+                alignment=TA_CENTER,
+                spaceAfter=18,
+            )
+        )
+        styles.add(
+            ParagraphStyle(name="CertBody", parent=styles["Normal"], fontSize=11, spaceAfter=6)
+        )
         story = [
             Paragraph("RecruitProof Deletion Receipt", styles["CertTitle"]),
             Paragraph(f"<b>Receipt ID:</b> {receipt_id}", styles["CertBody"]),
@@ -139,20 +154,25 @@ def write_receipt(summary: Dict, run_dir: Path, customer: str) -> Path:
             Paragraph(f"<b>Run ID:</b> {run_dir.name}", styles["CertBody"]),
             Paragraph(f"<b>Timestamp:</b> {receipt_data['timestamp']}", styles["CertBody"]),
             Spacer(1, 18),
-            Paragraph(f"This certifies that <b>{summary['deleted']:,}</b> raw resume files "
-                      f"(<b>{summary['total_bytes_freed'] / (1024*1024):.1f} MB</b>) were "
-                      f"permanently deleted from RecruitProof infrastructure.",
-                      styles["CertBody"]),
+            Paragraph(
+                f"This certifies that <b>{summary['deleted']:,}</b> raw resume files "
+                f"(<b>{summary['total_bytes_freed'] / (1024*1024):.1f} MB</b>) were "
+                f"permanently deleted from RecruitProof infrastructure.",
+                styles["CertBody"],
+            ),
             Spacer(1, 12),
-            Paragraph("Each file was SHA-256 hashed before deletion. The full hash manifest "
-                      "is preserved in the accompanying JSON receipt.",
-                      styles["CertBody"]),
+            Paragraph(
+                "Each file was SHA-256 hashed before deletion. The full hash manifest "
+                "is preserved in the accompanying JSON receipt.",
+                styles["CertBody"],
+            ),
             Spacer(1, 24),
             Paragraph("<b>Verified by:</b> Scrutexity DevOps", styles["CertBody"]),
             Paragraph("<b>Verification method:</b> SHA-256 hash chain", styles["CertBody"]),
             Spacer(1, 36),
-            Paragraph("_________________________<br/>Scrutexity Authorized Signatory",
-                      styles["CertBody"]),
+            Paragraph(
+                "_________________________<br/>Scrutexity Authorized Signatory", styles["CertBody"]
+            ),
         ]
         doc.build(story)
         return pdf_path
@@ -164,7 +184,9 @@ def write_receipt(summary: Dict, run_dir: Path, customer: str) -> Path:
 def main():
     ap = argparse.ArgumentParser(description="RecruitProof — raw file deletion + receipt generator")
     ap.add_argument("--run", required=True, help="Path to the proof run directory")
-    ap.add_argument("--confirm", action="store_true", help="Actually delete files (default: dry run)")
+    ap.add_argument(
+        "--confirm", action="store_true", help="Actually delete files (default: dry run)"
+    )
     ap.add_argument("--customer", default="[Customer Name]", help="Customer name for the receipt")
     args = ap.parse_args()
 
@@ -175,11 +197,16 @@ def main():
 
     print(f"[delete] scanning {run_dir} for raw resume files...", file=sys.stderr)
     files = find_raw_files(run_dir)
-    print(f"[delete] found {len(files)} raw files ({sum(f.stat().st_size for f in files) / (1024*1024):.1f} MB total)",
-          file=sys.stderr)
+    print(
+        f"[delete] found {len(files)} raw files ({sum(f.stat().st_size for f in files) / (1024*1024):.1f} MB total)",
+        file=sys.stderr,
+    )
 
     if not args.confirm:
-        print(f"\n[delete] DRY RUN — no files will be deleted. Pass --confirm to actually delete.", file=sys.stderr)
+        print(
+            "\n[delete] DRY RUN — no files will be deleted. Pass --confirm to actually delete.",
+            file=sys.stderr,
+        )
         for f in files[:10]:
             print(f"  would delete: {f}", file=sys.stderr)
         if len(files) > 10:
@@ -188,8 +215,10 @@ def main():
 
     audit_log: List[Dict] = []
     summary = delete_files(files, confirm=True, audit_log=audit_log)
-    print(f"\n[delete] deleted {summary['deleted']} files, freed {summary['total_bytes_freed'] / (1024*1024):.1f} MB",
-          file=sys.stderr)
+    print(
+        f"\n[delete] deleted {summary['deleted']} files, freed {summary['total_bytes_freed'] / (1024*1024):.1f} MB",
+        file=sys.stderr,
+    )
     if summary["failed"]:
         print(f"[delete] WARN: {summary['failed']} files could not be deleted", file=sys.stderr)
 

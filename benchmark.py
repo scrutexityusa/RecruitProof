@@ -16,6 +16,7 @@ Usage:
     python benchmark.py --jd jd.txt --runs 100 --json benchmark.json
     python benchmark.py --jd-dir data/jds/ --runs 20  # benchmark across multiple JDs
 """
+
 from __future__ import annotations
 
 import argparse
@@ -25,7 +26,7 @@ import statistics
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 # Add repo root to path
 sys.path.insert(0, str(Path(__file__).parent))
@@ -33,10 +34,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 from embedder import ResumeEmbedder
 from faiss_index import FAISSIndex
 from jd_parser import parse_jd
-from ranker import MultiSignalRanker
+from ranker import MultiSignalRanker, normalize_semantic_scores
 
 try:
     from hybrid_retrieval import BM25Index, HybridRetriever
+
     _HAS_HYBRID = True
 except ImportError:
     _HAS_HYBRID = False
@@ -53,8 +55,14 @@ TARGETS = {
 }
 
 
-def run_benchmark(jd_text: str, index_dir: str, candidates_path: Optional[str],
-                  model_key: str, n_runs: int, hybrid: bool = True) -> Dict:
+def run_benchmark(
+    jd_text: str,
+    index_dir: str,
+    candidates_path: Optional[str],
+    model_key: str,
+    n_runs: int,
+    hybrid: bool = True,
+) -> Dict:
     """Run the benchmark and return a stats dict."""
     print(f"[bench] loading index from {index_dir}", file=sys.stderr)
     t0 = time.time()
@@ -72,11 +80,20 @@ def run_benchmark(jd_text: str, index_dir: str, candidates_path: Optional[str],
     # Load candidate lookup (only for the candidates we'll touch)
     # For benchmarking we use stubs to isolate the search+rank timing
     def stub_candidate(cid):
-        return {"id": cid, "name": cid, "skills": [], "years_experience": 0,
-                "current_title": "", "current_company": ""}
+        return {
+            "id": cid,
+            "name": cid,
+            "skills": [],
+            "years_experience": 0,
+            "current_title": "",
+            "current_company": "",
+        }
 
-    print(f"[bench] index: {len(index.candidate_ids):,} candidates, "
-          f"hybrid={bm25 is not None}, load+warm took {time.time()-t0:.1f}s", file=sys.stderr)
+    print(
+        f"[bench] index: {len(index.candidate_ids):,} candidates, "
+        f"hybrid={bm25 is not None}, load+warm took {time.time()-t0:.1f}s",
+        file=sys.stderr,
+    )
     print(f"[bench] running {n_runs} iterations", file=sys.stderr)
 
     fetch_k = 100  # standard top-100 retrieval
@@ -100,19 +117,26 @@ def run_benchmark(jd_text: str, index_dir: str, candidates_path: Optional[str],
         # Re-rank
         t_rank = time.time()
         scored = []
-        for cid, sim in fetched:
-            cs = ranker.score(stub_candidate(cid), sim)
+        norm_sims = normalize_semantic_scores([sim for _, sim in fetched])
+        for (cid, sim), norm_sim in zip(fetched, norm_sims):
+            cs = ranker.score(stub_candidate(cid), norm_sim, semantic_prenormalized=True)
             scored.append(cs)
         scored.sort(key=lambda c: (-c.score_10, -c.semantic))
         t_rank = (time.time() - t_rank) * 1000
 
-        timings.append({
-            "run": i + 1, "faiss_ms": t_faiss, "rank_ms": t_rank,
-            "total_ms": t_faiss + t_rank,
-        })
+        timings.append(
+            {
+                "run": i + 1,
+                "faiss_ms": t_faiss,
+                "rank_ms": t_rank,
+                "total_ms": t_faiss + t_rank,
+            }
+        )
         if (i + 1) % 10 == 0:
-            print(f"  run {i+1}/{n_runs}: faiss={t_faiss:.1f}ms rank={t_rank:.1f}ms total={t_faiss+t_rank:.1f}ms",
-                  file=sys.stderr)
+            print(
+                f"  run {i+1}/{n_runs}: faiss={t_faiss:.1f}ms rank={t_rank:.1f}ms total={t_faiss+t_rank:.1f}ms",
+                file=sys.stderr,
+            )
 
     # Aggregate
     def stats(vals):
@@ -136,6 +160,7 @@ def run_benchmark(jd_text: str, index_dir: str, candidates_path: Optional[str],
     mem_mb = 0
     try:
         import resource
+
         mem_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # KB → MB on Linux
     except Exception:
         pass
@@ -168,19 +193,27 @@ def print_report(report: Dict):
     """Human-readable report."""
     print()
     print("=" * 78)
-    print(f"  RecruitProof Benchmark — {report['n_runs']} runs, "
-          f"{report['index_size']:,} candidates, hybrid={report['hybrid']}")
+    print(
+        f"  RecruitProof Benchmark — {report['n_runs']} runs, "
+        f"{report['index_size']:,} candidates, hybrid={report['hybrid']}"
+    )
     print("=" * 78)
     print()
     print(f"  {'Stage':<14}{'min':>10}{'p50':>10}{'p95':>10}{'p99':>10}{'max':>10}{'mean':>10}")
     print("  " + "─" * 64)
-    for stage_key, stage_lbl in [("faiss_ms", "FAISS search"), ("rank_ms", "Re-rank"), ("total_ms", "Total")]:
+    for stage_key, stage_lbl in [
+        ("faiss_ms", "FAISS search"),
+        ("rank_ms", "Re-rank"),
+        ("total_ms", "Total"),
+    ]:
         s = report[stage_key]
         target_p50 = report["targets"].get(f"{stage_key}_p50")
-        target_p99 = report["targets"].get(f"{stage_key}_p99")
+        report["targets"].get(f"{stage_key}_p99")
         p50_marker = " ✓" if target_p50 and s["p50"] <= target_p50 else " ✗"
-        print(f"  {stage_lbl:<14}{s['min']:>10.1f}{s['p50']:>10.1f}{s['p95']:>10.1f}"
-              f"{s['p99']:>10.1f}{s['max']:>10.1f}{s['mean']:>10.1f}{p50_marker}")
+        print(
+            f"  {stage_lbl:<14}{s['min']:>10.1f}{s['p50']:>10.1f}{s['p95']:>10.1f}"
+            f"{s['p99']:>10.1f}{s['max']:>10.1f}{s['mean']:>10.1f}{p50_marker}"
+        )
     print()
     print(f"  Memory: {report['memory_mb']} MB")
     print()
@@ -215,7 +248,9 @@ def main():
             print(f"\n[bench] === {jd_file.name} ===", file=sys.stderr)
             with open(jd_file) as f:
                 jd_text = f.read()
-            r = run_benchmark(jd_text, args.index, args.candidates, args.model, args.runs, args.hybrid)
+            r = run_benchmark(
+                jd_text, args.index, args.candidates, args.model, args.runs, args.hybrid
+            )
             r["jd_file"] = jd_file.name
             all_reports.append(r)
             print_report(r)
@@ -231,7 +266,9 @@ def main():
                 jd_text = f.read()
         else:
             jd_text = args.jd
-        report = run_benchmark(jd_text, args.index, args.candidates, args.model, args.runs, args.hybrid)
+        report = run_benchmark(
+            jd_text, args.index, args.candidates, args.model, args.runs, args.hybrid
+        )
         print_report(report)
         if args.json:
             with open(args.json, "w") as f:

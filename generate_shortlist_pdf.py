@@ -31,11 +31,11 @@ SIGNAL_LABELS = {
 }
 
 SIGNAL_COLORS = {
-    "semantic": (52, 144, 220),    # blue
-    "role_fit": (22, 163, 74),     # green
-    "skills": (124, 58, 237),      # purple
-    "behavioral": (234, 88, 12),   # orange
-    "career": (239, 68, 68),       # red
+    "semantic": (52, 144, 220),  # blue
+    "role_fit": (22, 163, 74),  # green
+    "skills": (124, 58, 237),  # purple
+    "behavioral": (234, 88, 12),  # orange
+    "career": (239, 68, 68),  # red
 }
 
 
@@ -58,10 +58,12 @@ class ShortlistPDF(FPDF):
         self.set_y(-15)
         self.set_font("Helvetica", "I", 7)
         self.set_text_color(156, 163, 175)
-        self.cell(0, 10,
-                  "Page %d/{nb}  |  RecruitProof - Zero data left your machine."
-                  % self.page_no(),
-                  align="C")
+        self.cell(
+            0,
+            10,
+            "Page %d/{nb}  |  RecruitProof - Zero data left your machine." % self.page_no(),
+            align="C",
+        )
 
 
 def _normalize_score(score_val: Any) -> float:
@@ -138,8 +140,10 @@ def _build_concerns(cand: Dict) -> str:
                     other_avg = sum(others) / len(others)
                     if other_avg - val > 0.30:
                         label = SIGNAL_LABELS.get(key, key)
-                        parts.append("%s significantly below average (%d%% vs %d%%)" % (
-                            label, int(val * 100), int(other_avg * 100)))
+                        parts.append(
+                            "%s significantly below average (%d%% vs %d%%)"
+                            % (label, int(val * 100), int(other_avg * 100))
+                        )
 
     return " | ".join(parts) if parts else ""
 
@@ -182,22 +186,22 @@ def create_shortlist_pdf(
     pdf.cell(0, 14, "RecruitProof", ln=True, align="C")
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(100, 116, 139)
-    pdf.cell(0, 5,
-             "Explainable AI Shortlist  |  Local Processing  |  Zero Data Exit",
-             ln=True, align="C")
+    pdf.cell(
+        0, 5, "Explainable AI Shortlist  |  Local Processing  |  Zero Data Exit", ln=True, align="C"
+    )
     pdf.ln(6)
 
     # Run metadata
     pdf.set_font("Helvetica", "", 8)
     pdf.set_text_color(148, 163, 184)
-    pdf.cell(0, 4, "Generated: %s" % time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()), ln=True)
+    pdf.cell(0, 4, "Generated: %s" % time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), ln=True)
     pdf.cell(0, 4, "Candidates evaluated: %d" % len(results), ln=True)
     pdf.cell(0, 4, "Processing: fully local (no API calls, no data exfiltration)", ln=True)
     pdf.ln(8)
 
     # JD summary block
-    pdf.set_fill_color(248, 250, 252)   # slate-50
-    pdf.set_text_color(30, 41, 59)      # slate-800
+    pdf.set_fill_color(248, 250, 252)  # slate-50
+    pdf.set_text_color(30, 41, 59)  # slate-800
     pdf.set_font("Helvetica", "B", 10)
     pdf.cell(0, 6, "Job Description Summary", ln=True, fill=True)
     pdf.set_font("Helvetica", "", 8)
@@ -238,7 +242,11 @@ def create_shortlist_pdf(
         pdf.set_text_color(255, 255, 255)
         pdf.set_font("Helvetica", "B", 11)
         bar_label = "  #%d  %s  |  Overall Fit: %d%%  (%d/10)" % (
-            idx, name, int(score_pct * 100), int(score_raw))
+            idx,
+            name,
+            int(score_pct * 100),
+            int(score_raw),
+        )
         pdf.cell(0, 8, bar_label, ln=True, fill=True)
         pdf.ln(3)
 
@@ -326,19 +334,33 @@ def create_shortlist_pdf(
     pdf.set_text_color(30, 41, 59)
 
     guarantees = [
-        ("Local Processing", "All candidate matching ran inside a container on your machine. "
-         "No data was sent to any external API, cloud service, or third party."),
-        ("No Exfiltration", "RecruitProof made zero network calls during this pilot. "
-         "The container was fully air-gapped (network_mode: none)."),
-        ("Explainable Scoring",
-         "Every candidate score is the weighted sum of five orthogonal signals. "
-         "Each signal is traceable to specific resume content - no black boxes."),
-        ("Raw Data Deleted", "If --auto-delete was enabled, all raw resume files, derived "
-         "search indexes, and structured candidate data have been permanently wiped. "
-         "A cryptographic deletion receipt (SHA-256 hashed) accompanies this report."),
-        ("Audit Trail", "Every step of this pipeline was logged with a tamper-evident hash chain. "
-         "Each log entry includes the SHA-256 hash of the previous line — editing any entry "
-         "breaks the chain. The full log is available on request."),
+        (
+            "Local Processing",
+            "All candidate matching ran inside a container on your machine. "
+            "No data was sent to any external API, cloud service, or third party.",
+        ),
+        (
+            "No Exfiltration",
+            "RecruitProof made zero network calls during this pilot. "
+            "The container was fully air-gapped (network_mode: none).",
+        ),
+        (
+            "Explainable Scoring",
+            "Every candidate score is the weighted sum of five orthogonal signals. "
+            "Each signal is traceable to specific resume content - no black boxes.",
+        ),
+        (
+            "Raw Data Deleted",
+            "If --auto-delete was enabled, all raw resume files, derived "
+            "search indexes, and structured candidate data have been permanently wiped. "
+            "A cryptographic deletion receipt (SHA-256 hashed) accompanies this report.",
+        ),
+        (
+            "Audit Trail",
+            "Every step of this pipeline was logged with a tamper-evident hash chain. "
+            "Each log entry includes the SHA-256 hash of the previous line — editing any entry "
+            "breaks the chain. The full log is available on request.",
+        ),
     ]
 
     for title, desc in guarantees:
@@ -353,8 +375,12 @@ def create_shortlist_pdf(
     pdf.ln(10)
     pdf.set_font("Helvetica", "I", 8)
     pdf.set_text_color(148, 163, 184)
-    pdf.cell(0, 5,
-             "RecruitProof - Open-source MIT | github.com/Scrutexity/RecruitProof",
-             ln=True, align="C")
+    pdf.cell(
+        0,
+        5,
+        "RecruitProof - Open-source MIT | github.com/Scrutexity/RecruitProof",
+        ln=True,
+        align="C",
+    )
 
     pdf.output(str(output_pdf))

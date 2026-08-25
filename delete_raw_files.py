@@ -54,9 +54,7 @@ def generate_deletion_receipt(raw_dir: Path, receipt_path: Path) -> Path:
             file_hashes[relative] = sha
 
     # ── Compute chain proof: hash of all hashes ────────────────────
-    chain_proof = hashlib.sha256(
-        json.dumps(file_hashes, sort_keys=True).encode()
-    ).hexdigest()
+    chain_proof = hashlib.sha256(json.dumps(file_hashes, sort_keys=True).encode()).hexdigest()
 
     receipt = {
         "receipt_id": f"RCPT-{time.strftime('%Y%m%d')}-{int(time.time()) % 10000:04d}",

@@ -5,6 +5,7 @@ tests/conftest.py — Pytest configuration + fixtures
 Adds the repo root to sys.path so test files can `from ranker import ...`
 without ceremony. Also registers the `slow` marker.
 """
+
 import sys
 from pathlib import Path
 

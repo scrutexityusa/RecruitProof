@@ -5,7 +5,9 @@ tests/test_ranker.py — Unit tests for the MultiSignalRanker
 Tests the 5-signal scoring rubric (Semantic 40 + Role-Fit 20 + Skills 15 +
 Behavioral 15 + Career 10) and the missing-skills detection logic.
 """
+
 import pytest
+
 from ranker import MultiSignalRanker, generate_reasoning
 
 
@@ -26,7 +28,8 @@ def jd():
 @pytest.fixture
 def strong_candidate():
     return {
-        "id": "c1", "name": "Strong Cand",
+        "id": "c1",
+        "name": "Strong Cand",
         "current_title": "Senior Backend Engineer",
         "current_company": "Stripe",
         "location": "Remote (US)",
@@ -45,7 +48,8 @@ def strong_candidate():
 @pytest.fixture
 def weak_candidate():
     return {
-        "id": "c2", "name": "Weak Cand",
+        "id": "c2",
+        "name": "Weak Cand",
         "current_title": "Junior Frontend Engineer",
         "current_company": "Small Startup",
         "location": "Tokyo, JP",
@@ -120,8 +124,13 @@ def test_signals_sum_to_weighted_score(jd, strong_candidate):
     """Final score should equal the weighted sum of signals × 10 (within rounding)."""
     ranker = MultiSignalRanker(jd)
     cs = ranker.score(strong_candidate, semantic_sim=0.92)
-    expected = 10 * (0.4 * cs.semantic + 0.2 * cs.role_fit + 0.15 * cs.skills_match
-                     + 0.15 * cs.behavioral + 0.1 * cs.career)
+    expected = 10 * (
+        0.4 * cs.semantic
+        + 0.2 * cs.role_fit
+        + 0.15 * cs.skills_match
+        + 0.15 * cs.behavioral
+        + 0.1 * cs.career
+    )
     assert abs(cs.score_10 - expected) < 0.5, f"Expected ~{expected:.2f}, got {cs.score_10}"
 
 
@@ -142,10 +151,16 @@ def test_stale_candidate_penalized(jd):
     """A candidate inactive for >365 days should have low behavioral signal."""
     ranker = MultiSignalRanker(jd)
     stale_cand = {
-        "id": "c3", "name": "Stale", "current_title": "Senior Backend Engineer",
-        "current_company": "Old Co", "skills": ["go", "postgresql", "kafka", "kubernetes", "aws"],
-        "last_active_days_ago": 500, "response_rate": 20,
-        "promotions_last_5y": 0, "current_tenure_years": 8, "title_progressed": False,
+        "id": "c3",
+        "name": "Stale",
+        "current_title": "Senior Backend Engineer",
+        "current_company": "Old Co",
+        "skills": ["go", "postgresql", "kafka", "kubernetes", "aws"],
+        "last_active_days_ago": 500,
+        "response_rate": 20,
+        "promotions_last_5y": 0,
+        "current_tenure_years": 8,
+        "title_progressed": False,
     }
     cs = ranker.score(stale_cand, semantic_sim=0.85)
     assert cs.behavioral < 0.5

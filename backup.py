@@ -19,28 +19,30 @@ Usage:
     python backup.py --prune --retention-days 30 --output /data/backups/
 
 Environment variables:
-    BACKUP_ENCRYPTION_KEY   — Fernet key (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+    BACKUP_ENCRYPTION_KEY   — Fernet key. Generate one with:
+                                python -c "from cryptography.fernet import Fernet; \
+                                           print(Fernet.generate_key().decode())"
     AWS_S3_BUCKET           — Optional S3 upload destination
     AWS_S3_PREFIX           — S3 key prefix (default: recruitproof-backups)
     AWS_ACCESS_KEY_ID       — S3 credentials
     AWS_SECRET_ACCESS_KEY   — S3 credentials
     AWS_REGION              — S3 region (default: us-east-1)
 """
+
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Optional
 
-
 # ---------------------------------------------------------------------------
 # Encryption helpers
 # ---------------------------------------------------------------------------
+
 
 def _get_fernet():
     """Return a Fernet instance if BACKUP_ENCRYPTION_KEY is set, else None."""
@@ -49,6 +51,7 @@ def _get_fernet():
         return None
     try:
         from cryptography.fernet import Fernet
+
         return Fernet(key.encode())
     except Exception as e:
         print(f"[backup] WARN: BACKUP_ENCRYPTION_KEY is set but invalid: {e}", file=sys.stderr)
@@ -77,8 +80,10 @@ def _decrypt_file(in_path: str, out_path: str, fernet) -> None:
 # Backup
 # ---------------------------------------------------------------------------
 
-def create_backup(data_dir: str, output_dir: str, encrypt: bool = True,
-                  upload_s3: bool = False) -> str:
+
+def create_backup(
+    data_dir: str, output_dir: str, encrypt: bool = True, upload_s3: bool = False
+) -> str:
     """Create a timestamped backup. Returns the path to the backup file."""
     data_path = Path(data_dir)
     if not data_path.exists():
@@ -96,10 +101,16 @@ def create_backup(data_dir: str, output_dir: str, encrypt: bool = True,
     # Exclude the backups dir itself from the tarball (avoid recursion)
     print(f"[backup] creating tarball of {data_dir} → {tarball_path}", file=sys.stderr)
     t0 = time.time()
-    cmd = ["tar", "-czf", str(tarball_path),
-           "--exclude", str(out_path.resolve()),
-           "-C", str(data_path.parent),
-           data_path.name]
+    cmd = [
+        "tar",
+        "-czf",
+        str(tarball_path),
+        "--exclude",
+        str(out_path.resolve()),
+        "-C",
+        str(data_path.parent),
+        data_path.name,
+    ]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         print(f"[backup] tar failed: {result.stderr}", file=sys.stderr)
@@ -113,14 +124,20 @@ def create_backup(data_dir: str, output_dir: str, encrypt: bool = True,
     if encrypt:
         fernet = _get_fernet()
         if fernet is None:
-            print("[backup] WARN: --encrypt requested but BACKUP_ENCRYPTION_KEY not set. "
-                  "Saving unencrypted backup.", file=sys.stderr)
+            print(
+                "[backup] WARN: --encrypt requested but BACKUP_ENCRYPTION_KEY not set. "
+                "Saving unencrypted backup.",
+                file=sys.stderr,
+            )
         else:
             print(f"[backup] encrypting → {encrypted_path}", file=sys.stderr)
             _encrypt_file(str(tarball_path), str(encrypted_path), fernet)
             tarball_path.unlink()  # remove the unencrypted tarball
             final_path = str(encrypted_path)
-            print(f"[backup] encrypted backup saved ({encrypted_path.stat().st_size / (1024*1024):.1f} MB)", file=sys.stderr)
+            print(
+                f"[backup] encrypted backup saved ({encrypted_path.stat().st_size / (1024*1024):.1f} MB)",
+                file=sys.stderr,
+            )
 
     # Optional S3 upload
     if upload_s3:
@@ -129,15 +146,20 @@ def create_backup(data_dir: str, output_dir: str, encrypt: bool = True,
     # Write a manifest
     manifest_path = out_path / f"{backup_name}.manifest.json"
     import json
+
     with open(manifest_path, "w") as f:
-        json.dump({
-            "backup_file": os.path.basename(final_path),
-            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "size_bytes": os.path.getsize(final_path),
-            "encrypted": encrypt and _get_fernet() is not None,
-            "uploaded_to_s3": upload_s3,
-            "data_dir": data_dir,
-        }, f, indent=2)
+        json.dump(
+            {
+                "backup_file": os.path.basename(final_path),
+                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "size_bytes": os.path.getsize(final_path),
+                "encrypted": encrypt and _get_fernet() is not None,
+                "uploaded_to_s3": upload_s3,
+                "data_dir": data_dir,
+            },
+            f,
+            indent=2,
+        )
 
     print(f"\n[backup] DONE → {final_path}", file=sys.stderr)
     return final_path
@@ -146,6 +168,7 @@ def create_backup(data_dir: str, output_dir: str, encrypt: bool = True,
 # ---------------------------------------------------------------------------
 # Restore
 # ---------------------------------------------------------------------------
+
 
 def restore_backup(backup_path: str, data_dir: str, output_dir: Optional[str] = None) -> None:
     """Restore from a backup. If backup_path == 'latest', find the newest in output_dir."""
@@ -174,7 +197,10 @@ def restore_backup(backup_path: str, data_dir: str, output_dir: Optional[str] = 
     if is_encrypted:
         fernet = _get_fernet()
         if fernet is None:
-            print("[backup] ERROR: backup is encrypted but BACKUP_ENCRYPTION_KEY not set", file=sys.stderr)
+            print(
+                "[backup] ERROR: backup is encrypted but BACKUP_ENCRYPTION_KEY not set",
+                file=sys.stderr,
+            )
             sys.exit(2)
         tmp_decrypted = bp.with_suffix("")  # strip .enc
         print(f"[backup] decrypting → {tmp_decrypted}", file=sys.stderr)
@@ -205,6 +231,7 @@ def restore_backup(backup_path: str, data_dir: str, output_dir: Optional[str] = 
 # Prune
 # ---------------------------------------------------------------------------
 
+
 def prune_backups(output_dir: str, retention_days: int = 30) -> int:
     """Delete backups older than retention_days. Returns count deleted."""
     out_path = Path(output_dir)
@@ -228,6 +255,7 @@ def prune_backups(output_dir: str, retention_days: int = 30) -> int:
 # S3 upload (optional)
 # ---------------------------------------------------------------------------
 
+
 def _upload_to_s3(file_path: str) -> bool:
     bucket = os.environ.get("AWS_S3_BUCKET")
     if not bucket:
@@ -241,12 +269,14 @@ def _upload_to_s3(file_path: str) -> bool:
     prefix = os.environ.get("AWS_S3_PREFIX", "recruitproof-backups")
     key = f"{prefix}/{os.path.basename(file_path)}"
     print(f"[backup] uploading to s3://{bucket}/{key}", file=sys.stderr)
-    s3 = boto3.client("s3",
-                      aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID"),
-                      aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY"),
-                      region_name=os.environ.get("AWS_REGION", "us-east-1"))
+    s3 = boto3.client(
+        "s3",
+        aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID"),
+        aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY"),
+        region_name=os.environ.get("AWS_REGION", "us-east-1"),
+    )
     s3.upload_file(file_path, bucket, key)
-    print(f"[backup] uploaded", file=sys.stderr)
+    print("[backup] uploaded", file=sys.stderr)
     return True
 
 
@@ -254,16 +284,34 @@ def _upload_to_s3(file_path: str) -> bool:
 # CLI
 # ---------------------------------------------------------------------------
 
+
 def main():
     ap = argparse.ArgumentParser(description="RecruitProof — encrypted backup & restore")
     ap.add_argument("--output", default="/data/backups/", help="Backup output directory")
-    ap.add_argument("--data-dir", default=os.environ.get("RECRUITPROOF_DATA_DIR", "/data"), help="Data directory to back up")
-    ap.add_argument("--encrypt", action="store_true", default=True, help="Encrypt with BACKUP_ENCRYPTION_KEY (default: on)")
+    ap.add_argument(
+        "--data-dir",
+        default=os.environ.get("RECRUITPROOF_DATA_DIR", "/data"),
+        help="Data directory to back up",
+    )
+    ap.add_argument(
+        "--encrypt",
+        action="store_true",
+        default=True,
+        help="Encrypt with BACKUP_ENCRYPTION_KEY (default: on)",
+    )
     ap.add_argument("--no-encrypt", dest="encrypt", action="store_false", help="Don't encrypt")
-    ap.add_argument("--upload-s3", action="store_true", help="Upload to S3 (requires boto3 + AWS creds)")
-    ap.add_argument("--restore", metavar="BACKUP", default=None,
-                    help="Restore from a backup file (or 'latest' to use the newest)")
-    ap.add_argument("--prune", action="store_true", help="Delete backups older than --retention-days")
+    ap.add_argument(
+        "--upload-s3", action="store_true", help="Upload to S3 (requires boto3 + AWS creds)"
+    )
+    ap.add_argument(
+        "--restore",
+        metavar="BACKUP",
+        default=None,
+        help="Restore from a backup file (or 'latest' to use the newest)",
+    )
+    ap.add_argument(
+        "--prune", action="store_true", help="Delete backups older than --retention-days"
+    )
     ap.add_argument("--retention-days", type=int, default=30, help="Prune retention (default: 30)")
     args = ap.parse_args()
 
