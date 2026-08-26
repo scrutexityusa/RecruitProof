@@ -63,6 +63,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      # embedder.py does os.environ.setdefault("HF_HOME", <repo>/.hf_cache), so
+      # without this the model lands in the workspace and the cache below saves
+      # nothing -- it silently re-downloaded the model on every run.
+      - name: Point HF_HOME at the cached path
+        run: |
+          echo "HF_HOME=$HOME/.cache/huggingface" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.cache/huggingface"
+
       - name: Cache the embedding model
         uses: actions/cache@v4
         with:
